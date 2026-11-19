@@ -1006,6 +1006,9 @@ body.gon .route,body.gon .agent-note{display:none;}
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg>
       <span class="chu">Ảnh</span><b id="tv-so">0</b>
     </button>
+    <button class="icon-btn" id="btn-review" title="Xuất literature review từ các nguồn trong hội thoại" type="button">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20V3H6.5A2.5 2.5 0 0 0 4 5.5v14z"/><path d="M8 7h8M8 11h6"/></svg>
+    </button>
     <button class="icon-btn" id="btn-tai" title="Tải hội thoại về (.md)" type="button">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4v11M7 11l5 5 5-5M5 20h14"/></svg>
     </button>
@@ -1204,8 +1207,8 @@ const LS_USER = "vaai_user_id";
 const LS_API = "vaai_api_base";
 const LS_THEME = "vaai_theme";
 
-const AGENT_LABEL = { research_agent: "Research Agent", vision_agent: "Vision Agent", doc_tai_lieu: "Đọc tài liệu" };
-const AGENT_CLASS = { research_agent: "research", vision_agent: "vision", doc_tai_lieu: "research" };
+const AGENT_LABEL = { research_agent: "Research Agent", vision_agent: "Vision Agent", doc_tai_lieu: "Đọc tài liệu", literature_review: "Literature review" };
+const AGENT_CLASS = { research_agent: "research", vision_agent: "vision", doc_tai_lieu: "research", literature_review: "research" };
 /* Agent chu de ben trong Research Agent (RESEARCH_ARCH=topics) */
 const TOPIC_LABEL = {
   scholar_agent: "Bài báo", explainer_agent: "Giải thích", news_agent: "Tin tức",
@@ -2310,7 +2313,7 @@ function maLuotMoi() {
   return (window.crypto && crypto.randomUUID) ? crypto.randomUUID() : Date.now().toString(36) + Math.random().toString(36).slice(2);
 }
 
-async function gui(cauHoi, dsFile, video, pdf) {
+async function gui(cauHoi, dsFile, video, pdf, review) {
   if (state.sending) return;
   /* dsFile: mang anh (0-5). Goi kieu cu gui(q, file) van chay. video: xem tachKhungVideo. */
   dsFile = Array.isArray(dsFile) ? dsFile : (dsFile ? [dsFile] : []);
@@ -2324,8 +2327,9 @@ async function gui(cauHoi, dsFile, video, pdf) {
   document.querySelectorAll("#thread .goi-y").forEach((g) => g.remove());
   /* Che do chuyen sau chi cho cau hoi chu (khong anh): /api/deep_research tra bao cao .md. */
   /* Doc tai lieu (muc 8.1): dinh kem PDF, hoac cau hoi chu co link -> /api/read. */
-  const docTL = !!pdf || (!file && /https?:\/\/\S/i.test(cauHoi));
-  const sau = !file && !docTL && $("btn-sau").getAttribute("aria-pressed") === "true";
+  const docTL = !review && (!!pdf || (!file && /https?:\/\/\S/i.test(cauHoi)));
+  /* review (muc 8.4): { topic } -> /api/review gom nguon cua hoi thoai dang mo. */
+  const sau = !review && !file && !docTL && $("btn-sau").getAttribute("aria-pressed") === "true";
   const thread = $("thread");
   const turn = document.createElement("div");
   turn.className = "turn";
@@ -2362,7 +2366,8 @@ async function gui(cauHoi, dsFile, video, pdf) {
   else dsFile.forEach((f) => body.append("files", f));
   const cheDo = $("research-mode");
   if (!cheDo.disabled || sau) body.append("research_mode", cheDo.value);
-  if (!sau && !docTL) {
+  if (review) body.append("topic", review.topic || "");
+  if (!sau && !docTL && !review) {
     const chonAgent = $("agent-select");
     body.append("agent", chonAgent.value || "supervisor");
     const mdl = chonAgent.selectedOptions[0] && chonAgent.selectedOptions[0].dataset.model;
@@ -2370,7 +2375,7 @@ async function gui(cauHoi, dsFile, video, pdf) {
   }
 
   try {
-    const data = await api(docTL ? "/api/read" : (sau ? "/api/deep_research" : "/api/ask"), { method: "POST", body: body, signal: state.boDung.signal });
+    const data = await api(review ? "/api/review" : docTL ? "/api/read" : (sau ? "/api/deep_research" : "/api/ask"), { method: "POST", body: body, signal: state.boDung.signal });
     if (data && data.cancelled) throw Object.assign(new Error("cancelled"), { name: "AbortError" });
     const dots = turn.querySelector(".cho");
     const { answer, ...extras } = data;
@@ -2386,7 +2391,7 @@ async function gui(cauHoi, dsFile, video, pdf) {
       if (o) o.insertAdjacentHTML("beforeend", htmlSoAnh(so));
     });
     cuonLaiKhiAnhXong(turn);
-    if (!sau && answer && !data.warnings) napGoiY(turn, cauHoi, answer);
+    if (!sau && !review && answer && !data.warnings) napGoiY(turn, cauHoi, answer);
 
     if (data.conversation_id && data.conversation_id !== state.currentId) {
       state.currentId = data.conversation_id;
@@ -2417,7 +2422,7 @@ async function gui(cauHoi, dsFile, video, pdf) {
       nut.type = "button";
       nut.className = "thu-lai";
       nut.textContent = "Thử lại";
-      nut.onclick = () => { turn.remove(); gui(cauHoi, dsFile, video, pdf); };
+      nut.onclick = () => { turn.remove(); gui(cauHoi, dsFile, video, pdf, review); };
       const hang = document.createElement("div");
       hang.className = "nut-hang";
       hang.append(nutSua, nut);
@@ -2999,6 +3004,12 @@ function ganSuKien() {
   document.querySelectorAll("button[title]:not([aria-label])").forEach((b) => b.setAttribute("aria-label", b.title));
 
   /* --- tai hoi thoai ve .md: doc lai tu server de lay ban markdown goc --- */
+  $("btn-review").onclick = () => {
+    if (state.sending) return;
+    if (!state.currentId) { toast("Cần một hội thoại đã lưu (đăng nhập) có câu trả lời kèm nguồn."); return; }
+    const c = state.conversations.find((x) => x.id === state.currentId);
+    gui("Xuất literature review", [], null, null, { topic: (c && c.title) || "" });
+  };
   $("btn-tai").onclick = async () => {
     if (!state.currentId) { toast("Chưa có hội thoại nào được lưu để tải."); return; }
     try {

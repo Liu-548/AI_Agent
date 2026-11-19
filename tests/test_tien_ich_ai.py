@@ -230,3 +230,93 @@ def test_tieu_de_pdf_tu_link_bo_dong_ban_quyen(monkeypatch):
                          "Attention Is All You Need"] + [DOAN[i:i + 80] for i in range(0, len(DOAN), 80)])
     monkeypatch.setattr(tien_ich_ai, "tai_url", lambda u: (u, "application/pdf", pdf))
     assert tien_ich_ai.doc_tai_lieu(url="https://example.com/x.pdf")["title"] == "Attention Is All You Need"
+
+
+# --- so sánh bài báo ---------------------------------------------------------- #
+def _doc_gia_theo_url(url=None, pdf_bytes=None, ten_file=""):
+    if "hong" in (url or ""):
+        raise tien_ich_ai.LoiTaiLieu("Trang trả về lỗi HTTP 404.")
+    return {"title": f"Bai {url[-1]}", "url": url, "kind": "html", "text": DOAN, "truncated": False, "pages": None}
+
+
+def test_api_read_hai_link_thanh_so_sanh_nguon_do_code_ghi(monkeypatch):
+    client, gia = _client_voi_llm(monkeypatch, "| | [1] | [2] |\n|---|---|---|\n- Giống nhau [1][2]")
+    monkeypatch.setattr(tien_ich_ai, "doc_tai_lieu", _doc_gia_theo_url)
+    r = client.post("/api/read", data={"question": "so sánh https://a.com/1 và https://b.com/2 về độ chính xác"})
+    assert r.status_code == 200, r.text
+    ans = r.json()["answer"]
+    assert ans.endswith("NGUỒN\n[1] Bai 1 — https://a.com/1\n[2] Bai 2 — https://b.com/2")
+    assert len(gia.goi) == 1 and gia.goi[0][1][1].count("<document n=") == 2
+    assert "về độ chính xác" in gia.goi[0][1][1] and "https://a.com/1" not in gia.goi[0][1][1].split("<document")[0]
+    assert len(r.json()["documents"]) == 2
+
+
+def test_api_read_so_sanh_qua_3_link_hoac_link_hong_la_400(monkeypatch):
+    client, gia = _client_voi_llm(monkeypatch, "x")
+    monkeypatch.setattr(tien_ich_ai, "doc_tai_lieu", _doc_gia_theo_url)
+    q = " ".join(f"https://a.com/{i}" for i in range(1, 5))
+    assert client.post("/api/read", data={"question": q}).status_code == 400
+    r = client.post("/api/read", data={"question": "https://a.com/1 https://hong.com/2"})
+    assert r.status_code == 400 and "Link 2" in r.json()["detail"]
+    assert gia.goi == []  # loi dau vao: khong ton luot model nao
+
+
+# --- literature review --------------------------------------------------------- #
+TRA_LOI_1 = (
+    "RoPE mã hóa vị trí bằng phép quay [1]. ALiBi thêm độ lệch tuyến tính [2].\n\nNGUỒN\n"
+    "[1] RoFormer (2021)\n    - arXiv: 2104.09864\n[2] ALiBi (2022) - https://arxiv.org/abs/2108.12409"
+)
+TRA_LOI_2 = (
+    "ALiBi ngoại suy tốt hơn [1]; YaRN mở rộng RoPE [2].\n\nNGUỒN\n"
+    "[1] Train Short, Test Long - arxiv.org/abs/2108.12409\n[2] YaRN (2023) - https://arxiv.org/abs/2309.00071"
+)
+
+
+def test_gom_nguon_danh_so_lai_va_khu_trung_theo_ma_arxiv():
+    ghi_chu, danh_muc = tien_ich_ai.gom_nguon_hoi_thoai([TRA_LOI_1, "Chào bạn!", TRA_LOI_2])
+    assert [so for so, _ in danh_muc] == [1, 2, 3]
+    assert "YaRN" in danh_muc[2][1]
+    # [1] cua cau thu hai la ALiBi (trung ma 2108.12409) -> thanh [2]; [2] YaRN -> [3]
+    assert "ALiBi ngoại suy tốt hơn [2]; YaRN mở rộng RoPE [3]." in ghi_chu
+    assert "RoPE mã hóa vị trí bằng phép quay [1]." in ghi_chu
+    assert "NGUỒN" not in ghi_chu and "Chào bạn" not in ghi_chu
+
+
+def test_go_trich_dan_ma():
+    assert tien_ich_ai.go_trich_dan_ma("A [1]. B [7]. C [2]", {1, 2}) == ("A [1]. B . C [2]", 1)
+
+
+def test_viet_review_go_so_ma_va_gan_danh_muc():
+    gia = _LLMGia("## Giới thiệu\nVị trí [1][3]. Bịa [9].")
+    kq = tien_ich_ai.viet_literature_review(gia, [TRA_LOI_1, TRA_LOI_2], "positional encoding")
+    assert kq["trich_dan_bi_go"] == 1 and kq["so_nguon"] == 3
+    assert "[9]" not in kq["markdown"] and kq["markdown"].count("\n[") == 3
+    assert "positional encoding" in gia.goi[0][0][1] and "<notes>" in gia.goi[0][1][1]
+
+
+def test_viet_review_hoi_thoai_khong_co_nguon_bao_loi():
+    with pytest.raises(tien_ich_ai.LoiTaiLieu):
+        tien_ich_ai.viet_literature_review(_LLMGia("x"), ["Xin chào", ""])
+
+
+def test_api_review_luu_lich_su_bo_qua_review_cu_va_can_quyen(monkeypatch, tmp_path):
+    from tests.test_api_khach import A, _bearer, _nap
+    from app.core import llm
+
+    api_mod, auth_mod, store_mod = _nap(monkeypatch, tmp_path)
+    gia = _LLMGia("## Giới thiệu\nTổng quan [1][2][3].")
+    monkeypatch.setattr(llm, "get_llm", lambda role: gia)
+    cid = store_mod.tao_hoi_thoai("sub_A", "PE")["id"]
+    store_mod.them_tin_nhan(cid, "user", "RoPE?", {})
+    store_mod.them_tin_nhan(cid, "assistant", TRA_LOI_1, {})
+    store_mod.them_tin_nhan(cid, "assistant", "REVIEW CU [1]\n\nNGUỒN\n[1] Bai cu", {"review": True})
+    store_mod.them_tin_nhan(cid, "assistant", TRA_LOI_2, {})
+    client = TestClient(api_mod.app)
+    assert client.post("/api/review", data={"conversation_id": cid}).status_code in (401, 403, 404)
+    r = client.post("/api/review", data={"conversation_id": cid, "topic": "PE"}, headers=_bearer(auth_mod, A))
+    assert r.status_code == 200, r.text
+    assert r.json()["so_nguon"] == 3 and r.json()["filename"].endswith(".md")
+    assert r.json()["markdown"].startswith("# PE\n")
+    assert "Bai cu" not in gia.goi[0][1][1]
+    tin = store_mod.lay_tin_nhan(cid)
+    assert tin[-2]["content"] == "Xuất literature review: PE" and tin[-1]["extras"]["review"] is True

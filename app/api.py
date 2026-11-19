@@ -1583,6 +1583,7 @@ def read_document(
     authorization: Optional[str] = Header(None),
 ):
     """Doc MOT tai lieu roi tra loi / tom tat tu dung van ban cua no (1 luot model utility).
+    Cau hoi co 2-3 link -> doc tung bai roi SO SANH (muc 8.3), van 1 luot model.
     Dong NGUON do code ghi, khong de model chep link."""
     from app import tien_ich_ai
 
@@ -1590,7 +1591,12 @@ def read_document(
     if uid and conversation_id:
         _bat_buoc_co_hoi_thoai(conversation_id, uid)  # kiem quyen TRUOC khi tai tai lieu
     co_file = file is not None and bool(file.filename)
-    link = (url or "").strip() or (None if co_file else tien_ich_ai.tim_url(question))
+    cac_link = [] if co_file else ([url.strip()] if (url or "").strip() else tien_ich_ai.tim_cac_url(question))
+    if len(cac_link) > 1:
+        return _so_sanh_tai_lieu(
+            uid, conversation_id, project_id, question, cac_link, request_id
+        )
+    link = cac_link[0] if cac_link else None
     if not co_file and not link:
         raise HTTPException(status_code=400, detail="Cần một link (http/https) hoặc một file PDF.")
     yeu_cau = question.replace(link, " ").strip() if link else question.strip()
@@ -1624,6 +1630,97 @@ def read_document(
     cau_hoi_luu = question.strip() or f"Đọc tài liệu: {doc['title']}"
     return _luu_luot_tien_ich(
         uid, conversation_id, project_id, cau_hoi_luu, {"document": nguon}, response, request_id
+    )
+
+
+def _so_sanh_tai_lieu(uid, conversation_id, project_id, question, cac_link, request_id) -> dict:
+    """2-3 link -> doc tung bai -> mot luot model lap bang so sanh."""
+    from app import tien_ich_ai
+
+    if len(cac_link) > tien_ich_ai.SO_BAI_SO_SANH_TOI_DA:
+        raise HTTPException(
+            status_code=400, detail=f"So sánh tối đa {tien_ich_ai.SO_BAI_SO_SANH_TOI_DA} bài một lần."
+        )
+    docs = []
+    for i, link in enumerate(cac_link, 1):
+        try:
+            docs.append(tien_ich_ai.doc_tai_lieu(url=link))
+        except tien_ich_ai.LoiTaiLieu as exc:
+            raise HTTPException(status_code=400, detail=f"Link {i} ({link}): {exc}") from exc
+        except Exception as exc:  # noqa: BLE001
+            raise HTTPException(
+                status_code=502, detail=f"Không tải được link {i} ({type(exc).__name__})."
+            ) from exc
+    yeu_cau = question
+    for link in cac_link:
+        yeu_cau = yeu_cau.replace(link, " ")
+    try:
+        from app.core import llm
+
+        answer = tien_ich_ai.so_sanh_tai_lieu(llm.get_llm("utility"), docs, yeu_cau.strip())
+    except Exception as exc:  # noqa: BLE001
+        raise HTTPException(status_code=502, detail=_loi_ro_rang(exc)) from exc
+    nguon = [{k: d[k] for k in ("title", "url", "kind", "pages", "truncated")} for d in docs]
+    response = {
+        "answer": answer,
+        "agents_used": ["doc_tai_lieu"],
+        "selected_agent": "doc_tai_lieu",
+        "documents": nguon,
+    }
+    return _luu_luot_tien_ich(
+        uid, conversation_id, project_id, question.strip(), {"documents": nguon}, response, request_id
+    )
+
+
+# --------------------------------------------------------------------------- #
+# Endpoint - literature review tu nguon da trich trong hoi thoai (muc 8.4)
+# --------------------------------------------------------------------------- #
+@app.post("/api/review")
+def literature_review(
+    conversation_id: str = Form(..., description="Hoi thoai can gom nguon"),
+    topic: str = Form("", description="Chu de review (trong = tu suy ra tu ghi chu)"),
+    user_id: str = Form(""),
+    request_id: str = Form(""),
+    authorization: Optional[str] = Header(None),
+):
+    """Gom moi cau tra loi co NGUON trong hoi thoai -> danh so lai trich dan thanh MOT danh
+    muc chung (bang code) -> 1 luot model viet bai review -> go trich dan khong co trong danh
+    muc -> luu nhu mot luot hoi thoai + file .md tai ve duoc. Can dang nhap (hoi thoai luu)."""
+    from app import tien_ich_ai
+
+    uid = _danh_tinh(authorization, user_id)
+    _bat_buoc_co_hoi_thoai(conversation_id, uid)
+    cac_tra_loi = [
+        m["content"]
+        for m in store.lay_tin_nhan(conversation_id)
+        if m["role"] == "assistant" and not (m.get("extras") or {}).get("review")
+    ]
+    try:
+        from app.core import llm
+
+        kq = tien_ich_ai.viet_literature_review(llm.get_llm("utility"), cac_tra_loi, topic)
+    except tien_ich_ai.LoiTaiLieu as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except Exception as exc:  # noqa: BLE001
+        raise HTTPException(status_code=502, detail=_loi_ro_rang(exc)) from exc
+    tieu_de = topic.strip() or "Literature review"
+    markdown = f"# {tieu_de}\n\n{kq['markdown']}\n"
+    response = {
+        "answer": kq["markdown"],
+        "agents_used": ["doc_tai_lieu"],
+        "selected_agent": "literature_review",
+        "review": True,
+        "markdown": markdown,
+        "filename": "literature-review-" + time.strftime("%Y%m%d-%H%M") + ".md",
+        "so_nguon": kq["so_nguon"],
+    }
+    if kq["trich_dan_bi_go"]:
+        response["warnings"] = [
+            f"Đã gỡ {kq['trich_dan_bi_go']} trích dẫn không có trong danh mục nguồn (model tự thêm)."
+        ]
+    cau_hoi = "Xuất literature review" + (f": {topic.strip()}" if topic.strip() else "")
+    return _luu_luot_tien_ich(
+        uid, conversation_id, "", cau_hoi, {"review": True}, response, request_id
     )
 
 

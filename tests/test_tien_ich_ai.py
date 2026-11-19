@@ -223,3 +223,10 @@ def test_api_read_luu_lich_su_khi_dang_nhap(monkeypatch, tmp_path):
     hoi_thoai = client.get(f"/api/conversations/{r.json()['conversation_id']}", headers=_bearer(auth_mod, A)).json()
     assert [m["role"] for m in hoi_thoai["messages"]] == ["user", "assistant"]
     assert hoi_thoai["messages"][0]["extras"]["document"]["url"] == "https://example.com/a"
+
+
+def test_tieu_de_pdf_tu_link_bo_dong_ban_quyen(monkeypatch):
+    pdf = pdf_toi_thieu(["Provided proper attribution, Google grants permission to reproduce",
+                         "Attention Is All You Need"] + [DOAN[i:i + 80] for i in range(0, len(DOAN), 80)])
+    monkeypatch.setattr(tien_ich_ai, "tai_url", lambda u: (u, "application/pdf", pdf))
+    assert tien_ich_ai.doc_tai_lieu(url="https://example.com/x.pdf")["title"] == "Attention Is All You Need"

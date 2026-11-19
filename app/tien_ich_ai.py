@@ -221,14 +221,25 @@ def chu_tu_pdf(du_lieu: bytes):
     return " ".join(str(tieu_de).split()), text, so_trang
 
 
+_DONG_PHU_RE = re.compile(r"copyright|permission|licen[cs]e|arxiv|preprint|©|doi\.org|http", re.IGNORECASE)
+
+
 def la_pdf(content_type: str, du_lieu: bytes) -> bool:
     return "pdf" in (content_type or "") or du_lieu[:5] == b"%PDF-"
 
 
 def doc_tai_lieu(url=None, pdf_bytes=None, ten_file: str = "") -> dict:
     """Một nguồn -> {title, url, kind, text, truncated, pages}. Không gọi LLM."""
+    tieu_de_arxiv = ""
     if url:
-        url_cuoi, loai, du_lieu = tai_url(_doi_link_arxiv(url.strip()))
+        url = url.strip()
+        if _doi_link_arxiv(url) != url:
+            # Trang abstract có meta citation_title chuẩn; PDF arXiv thì không ghi tiêu đề.
+            try:
+                tieu_de_arxiv = chu_tu_html(tai_url(url)[2].decode("utf-8", errors="replace"))[0]
+            except Exception:  # noqa: BLE001 - thiếu tiêu đề vẫn đọc tiếp được
+                tieu_de_arxiv = ""
+        url_cuoi, loai, du_lieu = tai_url(_doi_link_arxiv(url))
     elif pdf_bytes:
         url_cuoi, loai, du_lieu = "", "application/pdf", pdf_bytes
     else:
@@ -244,6 +255,14 @@ def doc_tai_lieu(url=None, pdf_bytes=None, ten_file: str = "") -> dict:
     else:
         raise LoiTaiLieu(f"Chưa đọc được loại nội dung {loai.split(';')[0]}.")
     text, bi_cat = _cat_tai_lieu(text)
+    tieu_de = tieu_de_arxiv or tieu_de
+    if not tieu_de and kind == "pdf" and not ten_file:
+        # Nhiều PDF không ghi tiêu đề trong metadata: lấy dòng chữ đầu tiên trông giống tên
+        # bài, bỏ dòng ghi chú bản quyền / giấy phép / số preprint hay đứng đầu trang.
+        tieu_de = next((
+            d.strip() for d in text.splitlines()
+            if 8 <= len(d.strip()) <= 200 and not _DONG_PHU_RE.search(d)
+        ), "")
     return {
         "title": tieu_de or ten_file or url_cuoi or "Tài liệu",
         "url": url_cuoi,
@@ -280,7 +299,7 @@ def dong_nguon(doc: dict, so: int = 1) -> str:
     if doc.get("truncated"):
         them.append("chỉ đọc phần đầu")
     duoi = f" ({', '.join(them)})" if them else ""
-    link = f" — {doc['url']}" if doc.get("url") else ""
+    link = f" — {doc['url']}" if doc.get("url") and doc["url"] != doc["title"] else ""
     return f"[{so}] {doc['title']}{link}{duoi}"
 
 

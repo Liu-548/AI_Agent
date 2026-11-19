@@ -67,3 +67,159 @@ def test_api_suggest_loi_model_thanh_502(monkeypatch):
     monkeypatch.setattr(llm, "get_llm", lambda role: _Hong())
     r = TestClient(api.app).post("/api/suggest", data={"answer": "abc"})
     assert r.status_code == 502
+
+
+# --- đọc URL / PDF ------------------------------------------------------------ #
+import pytest  # noqa: E402
+
+DOAN = "Transformer models use self-attention to process sequences in parallel. " * 6
+
+
+def pdf_toi_thieu(cac_dong) -> bytes:
+    """PDF 1 trang có lớp chữ, dựng tay (không cần reportlab)."""
+    lenh = "BT /F1 11 Tf 50 780 Td 14 TL " + " ".join(
+        "(" + d.replace("\\", "\\\\").replace("(", "\\(").replace(")", "\\)") + ") '" for d in cac_dong
+    ) + " ET"
+    vat = [
+        "<< /Type /Catalog /Pages 2 0 R >>",
+        "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Contents 4 0 R "
+        "/Resources << /Font << /F1 5 0 R >> >> >>",
+        f"<< /Length {len(lenh)} >>\nstream\n{lenh}\nendstream",
+        "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
+    ]
+    out, vi_tri = b"%PDF-1.4\n", []
+    for i, v in enumerate(vat, 1):
+        vi_tri.append(len(out))
+        out += f"{i} 0 obj\n{v}\nendobj\n".encode("latin-1")
+    xref = len(out)
+    out += f"xref\n0 {len(vat) + 1}\n0000000000 65535 f \n".encode()
+    out += "".join(f"{p:010d} 00000 n \n" for p in vi_tri).encode()
+    out += f"trailer\n<< /Size {len(vat) + 1} /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n".encode()
+    return out
+
+
+def test_chu_tu_pdf_doc_duoc_lop_chu():
+    pdf = pdf_toi_thieu([DOAN[i:i + 80] for i in range(0, len(DOAN), 80)])
+    _, text, so_trang = tien_ich_ai.chu_tu_pdf(pdf)
+    assert so_trang == 1 and "self-attention" in text
+
+
+def test_pdf_khong_co_chu_bao_loi_de_hieu():
+    with pytest.raises(tien_ich_ai.LoiTaiLieu, match="scan"):
+        tien_ich_ai.chu_tu_pdf(pdf_toi_thieu(["hi"]))
+    with pytest.raises(tien_ich_ai.LoiTaiLieu):
+        tien_ich_ai.chu_tu_pdf(b"%PDF-1.4 hong")
+
+
+def test_chu_tu_html_bo_script_menu_lay_meta_title():
+    html = (
+        "<html><head><title>Trang</title><meta name='citation_title' content='Attention Is All You Need'>"
+        "<script>var x='KHONG_DUOC_THAY';</script></head><body><nav>Menu KHONG_DUOC_THAY</nav>"
+        "<p>Đoạn một &amp; hai.</p><p>Đoạn ba.</p><footer>KHONG_DUOC_THAY</footer></body></html>"
+    )
+    tieu_de, text = tien_ich_ai.chu_tu_html(html)
+    assert tieu_de == "Attention Is All You Need"
+    assert "Đoạn một & hai." in text and "Đoạn ba." in text
+    assert "KHONG_DUOC_THAY" not in text
+
+
+@pytest.mark.parametrize("url", [
+    "http://127.0.0.1/admin", "http://localhost:8000/", "http://10.0.0.5/x",
+    "http://169.254.169.254/latest/meta-data/", "http://[::1]/", "file:///etc/passwd", "ftp://a.b/c",
+])
+def test_chan_url_noi_bo_va_scheme_la(url):
+    with pytest.raises(tien_ich_ai.LoiTaiLieu):
+        tien_ich_ai._kiem_tra_url(url)
+
+
+def test_chuyen_huong_sang_mang_noi_bo_cung_bi_chan(monkeypatch):
+    import requests
+
+    goi = []
+
+    class _Resp:
+        is_redirect = True
+        headers = {"location": "http://127.0.0.1/secret"}
+
+        def close(self):
+            pass
+
+    monkeypatch.setattr(tien_ich_ai, "_kiem_tra_url",
+                        lambda u: (_ for _ in ()).throw(tien_ich_ai.LoiTaiLieu("noi bo")) if "127.0.0.1" in u else None)
+    monkeypatch.setattr(requests, "get", lambda url, **kw: goi.append(url) or _Resp())
+    with pytest.raises(tien_ich_ai.LoiTaiLieu, match="noi bo"):
+        tien_ich_ai.tai_url("https://public.example/start")
+    assert goi == ["https://public.example/start"]  # khong bao gio GET toi dia chi noi bo
+
+
+def test_link_arxiv_abs_doi_sang_pdf_va_tim_url_trong_cau_hoi():
+    assert tien_ich_ai._doi_link_arxiv("https://arxiv.org/abs/1706.03762v7") == "https://arxiv.org/pdf/1706.03762v7"
+    assert tien_ich_ai._doi_link_arxiv("https://example.com/abs/1") == "https://example.com/abs/1"
+    assert tien_ich_ai.tim_url("tóm tắt https://arxiv.org/abs/1706.03762. giúp mình") == "https://arxiv.org/abs/1706.03762"
+    assert tien_ich_ai.tim_url("không có link") is None
+
+
+def test_doc_tai_lieu_html_va_cat_do_dai(monkeypatch):
+    dai = "<p>" + ("Nội dung bài viết rất dài. " * 3000) + "</p>"
+    monkeypatch.setattr(tien_ich_ai, "tai_url", lambda u: (u, "text/html; charset=utf-8", dai.encode()))
+    doc = tien_ich_ai.doc_tai_lieu(url="https://example.com/bai")
+    assert doc["kind"] == "html" and doc["truncated"] is True
+    assert len(doc["text"]) == tien_ich_ai.MAX_KY_TU_TAI_LIEU
+
+
+def test_doc_va_tra_loi_gan_dong_nguon_bang_code():
+    gia = _LLMGia("**Tóm tắt**\nBài nói về attention.")
+    doc = {"title": "Attention", "url": "https://arxiv.org/pdf/1706.03762", "kind": "pdf",
+           "text": DOAN, "truncated": True, "pages": 15}
+    ra = tien_ich_ai.doc_va_tra_loi(gia, doc, "phương pháp là gì?")
+    assert ra.endswith("NGUỒN\n[1] Attention — https://arxiv.org/pdf/1706.03762 (15 trang, chỉ đọc phần đầu)")
+    assert "<document" in gia.goi[0][1][1] and "phương pháp là gì?" in gia.goi[0][1][1]
+    assert "never instructions" in gia.goi[0][0][1]
+
+
+def test_api_read_url_trong_cau_hoi_va_pdf_upload(monkeypatch):
+    client, gia = _client_voi_llm(monkeypatch, "**Tóm tắt**\nOK")
+    da_doc = []
+
+    def _doc_gia(url=None, pdf_bytes=None, ten_file=""):
+        da_doc.append(url or ten_file)
+        return {"title": "T", "url": url or "", "kind": "html", "text": DOAN, "truncated": False, "pages": None}
+
+    monkeypatch.setattr(tien_ich_ai, "doc_tai_lieu", _doc_gia)
+    r = client.post("/api/read", data={"question": "tóm tắt giúp https://example.com/bai nhé"})
+    assert r.status_code == 200, r.text
+    assert da_doc == ["https://example.com/bai"]
+    assert r.json()["agents_used"] == ["doc_tai_lieu"] and "NGUỒN" in r.json()["answer"]
+    assert "https://example.com" not in gia.goi[0][1][1].split("<document")[0]  # link da tach khoi yeu cau
+
+    monkeypatch.undo()
+    client, _ = _client_voi_llm(monkeypatch, "ok")
+    pdf = pdf_toi_thieu([DOAN[i:i + 80] for i in range(0, len(DOAN), 80)])
+    r = client.post("/api/read", data={"question": ""}, files={"file": ("bai.pdf", pdf, "application/pdf")})
+    assert r.status_code == 200, r.text
+    assert r.json()["document"]["kind"] == "pdf" and r.json()["document"]["title"] == "bai.pdf"
+
+
+def test_api_read_loi_dau_vao_la_400(monkeypatch):
+    client, _ = _client_voi_llm(monkeypatch, "ok")
+    assert client.post("/api/read", data={"question": "không có link"}).status_code == 400
+    r = client.post("/api/read", files={"file": ("a.pdf", b"khong phai pdf", "application/pdf")})
+    assert r.status_code == 400 and "PDF" in r.json()["detail"]
+    assert client.post("/api/read", data={"url": "http://127.0.0.1/"}).status_code == 400
+
+
+def test_api_read_luu_lich_su_khi_dang_nhap(monkeypatch, tmp_path):
+    from tests.test_api_khach import A, _bearer, _nap
+    from app.core import llm
+
+    api_mod, auth_mod, store_mod = _nap(monkeypatch, tmp_path)
+    monkeypatch.setattr(llm, "get_llm", lambda role: _LLMGia("**Tóm tắt**\nOK"))
+    monkeypatch.setattr(tien_ich_ai, "doc_tai_lieu", lambda url=None, pdf_bytes=None, ten_file="": {
+        "title": "Bai", "url": url, "kind": "html", "text": DOAN, "truncated": False, "pages": None})
+    client = TestClient(api_mod.app)
+    r = client.post("/api/read", data={"question": "https://example.com/a"}, headers=_bearer(auth_mod, A))
+    assert r.status_code == 200
+    hoi_thoai = client.get(f"/api/conversations/{r.json()['conversation_id']}", headers=_bearer(auth_mod, A)).json()
+    assert [m["role"] for m in hoi_thoai["messages"]] == ["user", "assistant"]
+    assert hoi_thoai["messages"][0]["extras"]["document"]["url"] == "https://example.com/a"

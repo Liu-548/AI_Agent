@@ -1535,6 +1535,26 @@ def summarize(
 
 
 # --------------------------------------------------------------------------- #
+# Endpoint - goi y cau hoi tiep theo (muc 8.2 KE_HOACH_NANG_CAP)
+# --------------------------------------------------------------------------- #
+@app.post("/api/suggest")
+def suggest(
+    question: str = Form("", description="Cau hoi cua nguoi dung o luot vua xong"),
+    answer: str = Form(..., description="Cau tra loi vua hien tren UI"),
+):
+    """2-3 cau hoi goi y (mot luot model utility). Khong luu DB, loi thi UI chi an nut di."""
+    if not (answer or "").strip():
+        raise HTTPException(status_code=400, detail="Khong co cau tra loi de goi y.")
+    try:
+        from app import tien_ich_ai
+        from app.core import llm
+
+        return {"suggestions": tien_ich_ai.goi_y_cau_hoi(llm.get_llm("utility"), question, answer)}
+    except Exception as exc:  # noqa: BLE001
+        raise HTTPException(status_code=502, detail=_loi_ro_rang(exc)) from exc
+
+
+# --------------------------------------------------------------------------- #
 # Model YOLO cho trinh duyet (video: o vuong bam theo vat khi phat)
 # --------------------------------------------------------------------------- #
 # Trinh duyet tu chay CHINH file yolo11n.onnx bang onnxruntime-web: o vuong bam theo

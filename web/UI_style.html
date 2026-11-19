@@ -381,6 +381,14 @@ body.gon .route,body.gon .agent-note{display:none;}
 .tom-tat:not(:empty){margin-top:10px;padding:10px 13px;border-radius:10px;background:var(--surface-2);}
 .tom-tat .lbl{font-size:11px;color:var(--muted);font-weight:650;display:block;margin-bottom:4px;letter-spacing:.02em;}
 .chu-btn{font-size:12.5px;font-weight:700;width:auto;padding:0 7px;}
+/* Goi y cau hoi tiep theo (muc 8.2) */
+.goi-y{display:flex;flex-direction:column;align-items:flex-start;gap:6px;margin-top:10px;}
+.goi-y .lbl{font-size:11px;color:var(--muted);font-weight:650;letter-spacing:.02em;}
+.goi-y button{border:1px solid var(--border);background:var(--surface);color:var(--text);border-radius:10px;
+  padding:7px 12px;font-size:12.5px;line-height:1.35;text-align:left;cursor:pointer;font-family:inherit;max-width:100%;}
+.goi-y button::before{content:"↳ ";color:var(--muted);}
+@media (hover:hover) and (pointer:fine){.goi-y button:hover{border-color:var(--supervisor);color:var(--supervisor);}}
+@media (pointer:coarse){.goi-y button{min-height:44px;}}
 @media (pointer:coarse){.ans-tools button{min-height:44px;}}
 .md p{margin:0 0 9px;}
 .md p:last-child{margin-bottom:0;}
@@ -2310,6 +2318,8 @@ async function gui(cauHoi, dsFile, video) {
   capNhatNutGui();
 
   hienManChao(false);
+  /* Goi y cua luot truoc het tac dung khi da hoi tiep. */
+  document.querySelectorAll("#thread .goi-y").forEach((g) => g.remove());
   /* Che do chuyen sau chi cho cau hoi chu (khong anh): /api/deep_research tra bao cao .md. */
   const sau = !file && $("btn-sau").getAttribute("aria-pressed") === "true";
   const thread = $("thread");
@@ -2370,6 +2380,7 @@ async function gui(cauHoi, dsFile, video) {
       if (o) o.insertAdjacentHTML("beforeend", htmlSoAnh(so));
     });
     cuonLaiKhiAnhXong(turn);
+    if (!sau && answer && !data.warnings) napGoiY(turn, cauHoi, answer);
 
     if (data.conversation_id && data.conversation_id !== state.currentId) {
       state.currentId = data.conversation_id;
@@ -3309,6 +3320,28 @@ async function luuMove() {
   ganNutCheDo();
   napLuaChonAgent();
 })();
+
+/* Goi y 2-3 cau hoi tiep theo duoi cau tra loi MOI NHAT. Chay nen, khong chan gi:
+   loi (model qua tai, server cu chua co /api/suggest) thi im lang, khong hien gi. */
+async function napGoiY(turn, cauHoi, answer) {
+  const khoi = turn.querySelector(".answer");
+  if (!khoi) return;
+  const body = new FormData();
+  body.append("question", cauHoi);
+  body.append("answer", answer);
+  let ds = [];
+  try { ds = (await api("/api/suggest", { method: "POST", body: body })).suggestions || []; } catch (e) { return; }
+  if (!ds.length || !turn.isConnected || state.sending) return;
+  const hop = document.createElement("div");
+  hop.className = "goi-y";
+  hop.innerHTML = '<span class="lbl">Hỏi tiếp</span>' +
+    ds.map((q, i) => '<button type="button" data-goi-y="' + i + '">' + escapeHtml(q) + "</button>").join("");
+  hop.onclick = (e) => {
+    const nut = e.target.closest("[data-goi-y]");
+    if (nut && !state.sending) gui(ds[+nut.dataset.goiY]);
+  };
+  khoi.appendChild(hop);
+}
 
 /* Chon agent: hoi server model dang cau hinh cho tung agent de hien len route.
    Server cu chua co /api/agent-options -> van chon duoc, chi khong hien model. */

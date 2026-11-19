@@ -1535,6 +1535,99 @@ def summarize(
 
 
 # --------------------------------------------------------------------------- #
+# Luu mot luot "tien ich" (doc tai lieu, so sanh, review) vao lich su - giong deep research
+# --------------------------------------------------------------------------- #
+def _luu_luot_tien_ich(
+    uid: str,
+    conversation_id: str,
+    project_id: str,
+    question: str,
+    extras_user: dict,
+    response: dict,
+    request_id: str,
+) -> dict:
+    """Co danh tinh -> luu cau hoi + cau tra loi (tao hoi thoai neu chua co). Khach -> khong
+    luu. Nguoi dung da bam Dung -> tra {"cancelled": True}, khong luu gi."""
+    ma_luot = (request_id or "").strip()[:80]
+    if ma_luot and ma_luot in _LUOT_DA_HUY:
+        _LUOT_DA_HUY.pop(ma_luot, None)
+        return {"cancelled": True, "answer": ""}
+    if not uid:
+        return response
+    if conversation_id:
+        hoi_thoai = _bat_buoc_co_hoi_thoai(conversation_id, uid)
+    else:
+        hoi_thoai = store.tao_hoi_thoai(uid, store.dat_tieu_de(question))
+        if project_id and store.lay_project(project_id, uid) is not None:
+            store.gan_project(hoi_thoai["id"], project_id)
+    cid = hoi_thoai["id"]
+    store.them_tin_nhan(cid, "user", question, extras_user)
+    store.them_tin_nhan(cid, "assistant", response["answer"], {k: v for k, v in response.items() if k != "answer"})
+    response["conversation_id"] = cid
+    response["title"] = hoi_thoai["title"]
+    return response
+
+
+# --------------------------------------------------------------------------- #
+# Endpoint - doc URL / PDF (muc 8.1 KE_HOACH_NANG_CAP)
+# --------------------------------------------------------------------------- #
+@app.post("/api/read")
+def read_document(
+    question: str = Form("", description="Yeu cau kem theo (co the chua luon link). Trong = chi tom tat"),
+    url: str = Form("", description="Link bai bao / trang web / file PDF. Trong thi lay link dau tien trong question"),
+    file: UploadFile = File(None, description="File PDF (thay cho url)"),
+    user_id: str = Form(""),
+    conversation_id: str = Form(""),
+    project_id: str = Form(""),
+    request_id: str = Form(""),
+    authorization: Optional[str] = Header(None),
+):
+    """Doc MOT tai lieu roi tra loi / tom tat tu dung van ban cua no (1 luot model utility).
+    Dong NGUON do code ghi, khong de model chep link."""
+    from app import tien_ich_ai
+
+    uid = _danh_tinh_tuy_chon(authorization, user_id)
+    if uid and conversation_id:
+        _bat_buoc_co_hoi_thoai(conversation_id, uid)  # kiem quyen TRUOC khi tai tai lieu
+    co_file = file is not None and bool(file.filename)
+    link = (url or "").strip() or (None if co_file else tien_ich_ai.tim_url(question))
+    if not co_file and not link:
+        raise HTTPException(status_code=400, detail="Cần một link (http/https) hoặc một file PDF.")
+    yeu_cau = question.replace(link, " ").strip() if link else question.strip()
+    try:
+        if co_file:
+            du_lieu = file.file.read(tien_ich_ai.MAX_BYTES_TAI_LIEU + 1)
+            if len(du_lieu) > tien_ich_ai.MAX_BYTES_TAI_LIEU:
+                raise tien_ich_ai.LoiTaiLieu("File PDF lớn quá 15MB.")
+            if not tien_ich_ai.la_pdf(file.content_type or "", du_lieu):
+                raise tien_ich_ai.LoiTaiLieu("Chỉ đọc được file PDF.")
+            doc = tien_ich_ai.doc_tai_lieu(pdf_bytes=du_lieu, ten_file=Path(file.filename).name)
+        else:
+            doc = tien_ich_ai.doc_tai_lieu(url=link)
+    except tien_ich_ai.LoiTaiLieu as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except Exception as exc:  # noqa: BLE001 - mang chap chon, timeout...
+        raise HTTPException(status_code=502, detail=f"Không tải được tài liệu ({type(exc).__name__}).") from exc
+    try:
+        from app.core import llm
+
+        answer = tien_ich_ai.doc_va_tra_loi(llm.get_llm("utility"), doc, yeu_cau)
+    except Exception as exc:  # noqa: BLE001
+        raise HTTPException(status_code=502, detail=_loi_ro_rang(exc)) from exc
+    nguon = {k: doc[k] for k in ("title", "url", "kind", "pages", "truncated")}
+    response = {
+        "answer": answer,
+        "agents_used": ["doc_tai_lieu"],
+        "selected_agent": "doc_tai_lieu",
+        "document": nguon,
+    }
+    cau_hoi_luu = question.strip() or f"Đọc tài liệu: {doc['title']}"
+    return _luu_luot_tien_ich(
+        uid, conversation_id, project_id, cau_hoi_luu, {"document": nguon}, response, request_id
+    )
+
+
+# --------------------------------------------------------------------------- #
 # Endpoint - goi y cau hoi tiep theo (muc 8.2 KE_HOACH_NANG_CAP)
 # --------------------------------------------------------------------------- #
 @app.post("/api/suggest")

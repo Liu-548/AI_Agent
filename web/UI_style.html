@@ -382,6 +382,8 @@ body.gon .route,body.gon .agent-note{display:none;}
 .tom-tat .lbl{font-size:11px;color:var(--muted);font-weight:650;display:block;margin-bottom:4px;letter-spacing:.02em;}
 .chu-btn{font-size:12.5px;font-weight:700;width:auto;padding:0 7px;}
 /* Goi y cau hoi tiep theo (muc 8.2) */
+.fc-pdf{display:flex;align-items:center;justify-content:center;font-size:10px;font-weight:700;color:var(--research);
+  border:1px solid var(--border);border-radius:8px;width:38px;height:38px;}
 .goi-y{display:flex;flex-direction:column;align-items:flex-start;gap:6px;margin-top:10px;}
 .goi-y .lbl{font-size:11px;color:var(--muted);font-weight:650;letter-spacing:.02em;}
 .goi-y button{border:1px solid var(--border);background:var(--surface);color:var(--text);border-radius:10px;
@@ -1056,10 +1058,10 @@ body.gon .route,body.gon .agent-note{display:none;}
       </div>
       <div class="chips-anh" id="chips-anh" aria-label="Gợi ý cho ảnh này"></div>
       <form class="bar" id="form">
-        <button type="button" class="icon-btn" id="btn-attach" title="Đính kèm ảnh">
+        <button type="button" class="icon-btn" id="btn-attach" title="Đính kèm ảnh, video hoặc PDF">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21.4 11.1 12.3 20a5.5 5.5 0 0 1-7.8-7.8l9.2-9.1a3.7 3.7 0 1 1 5.2 5.2l-9.2 9.1a1.8 1.8 0 1 1-2.6-2.6l8.5-8.4"/></svg>
         </button>
-        <input type="file" id="file-input" accept="image/png,image/jpeg,image/webp,image/bmp,video/mp4,video/webm,video/quicktime" multiple hidden>
+        <input type="file" id="file-input" accept="image/png,image/jpeg,image/webp,image/bmp,video/mp4,video/webm,video/quicktime,application/pdf,.pdf" multiple hidden>
         <textarea id="question" rows="1" placeholder="Nhắn cho Supervisor..."></textarea>
         <select id="research-mode" class="mode-select" aria-label="Chế độ tra cứu" title="Chế độ tra cứu của Research Agent">
           <option value="eco">Tiết kiệm</option>
@@ -1202,8 +1204,8 @@ const LS_USER = "vaai_user_id";
 const LS_API = "vaai_api_base";
 const LS_THEME = "vaai_theme";
 
-const AGENT_LABEL = { research_agent: "Research Agent", vision_agent: "Vision Agent" };
-const AGENT_CLASS = { research_agent: "research", vision_agent: "vision" };
+const AGENT_LABEL = { research_agent: "Research Agent", vision_agent: "Vision Agent", doc_tai_lieu: "Đọc tài liệu" };
+const AGENT_CLASS = { research_agent: "research", vision_agent: "vision", doc_tai_lieu: "research" };
 /* Agent chu de ben trong Research Agent (RESEARCH_ARCH=topics) */
 const TOPIC_LABEL = {
   scholar_agent: "Bài báo", explainer_agent: "Giải thích", news_agent: "Tin tức",
@@ -2308,7 +2310,7 @@ function maLuotMoi() {
   return (window.crypto && crypto.randomUUID) ? crypto.randomUUID() : Date.now().toString(36) + Math.random().toString(36).slice(2);
 }
 
-async function gui(cauHoi, dsFile, video) {
+async function gui(cauHoi, dsFile, video, pdf) {
   if (state.sending) return;
   /* dsFile: mang anh (0-5). Goi kieu cu gui(q, file) van chay. video: xem tachKhungVideo. */
   dsFile = Array.isArray(dsFile) ? dsFile : (dsFile ? [dsFile] : []);
@@ -2321,7 +2323,9 @@ async function gui(cauHoi, dsFile, video) {
   /* Goi y cua luot truoc het tac dung khi da hoi tiep. */
   document.querySelectorAll("#thread .goi-y").forEach((g) => g.remove());
   /* Che do chuyen sau chi cho cau hoi chu (khong anh): /api/deep_research tra bao cao .md. */
-  const sau = !file && $("btn-sau").getAttribute("aria-pressed") === "true";
+  /* Doc tai lieu (muc 8.1): dinh kem PDF, hoac cau hoi chu co link -> /api/read. */
+  const docTL = !!pdf || (!file && /https?:\/\/\S/i.test(cauHoi));
+  const sau = !file && !docTL && $("btn-sau").getAttribute("aria-pressed") === "true";
   const thread = $("thread");
   const turn = document.createElement("div");
   turn.className = "turn";
@@ -2329,6 +2333,7 @@ async function gui(cauHoi, dsFile, video) {
   const anhTam = dsAnhTam.length === 1 && !video ? dsAnhTam[0] : null;
   turn.innerHTML =
     '<div class="bubble-user">' + escapeHtml(cauHoi) +
+    (pdf ? '<span class="vd-nhan-tin">📄 ' + escapeHtml(pdf.name) + "</span>" : "") +
     (video ? '<img src="' + video.poster + '" alt="Khung đầu của video"><span class="vd-nhan-tin">▶ Video ' +
       giayVN(video.duration) + " · " + video.frames.length + " khung</span>" : "") +
     (anhTam ? '<img src="' + anhTam + '" alt="Ảnh đã gửi">' : "") +
@@ -2348,7 +2353,8 @@ async function gui(cauHoi, dsFile, video) {
   body.append("request_id", state.maLuot);
   if (state.currentId) body.append("conversation_id", state.currentId);
   else if (state.projectMoi) body.append("project_id", state.projectMoi);
-  if (video) {
+  if (pdf) body.append("file", pdf);
+  else if (video) {
     video.frames.forEach((f) => body.append("video_frames", f));
     body.append("video_times", JSON.stringify(video.times));
     body.append("video_duration", String(video.duration));
@@ -2356,7 +2362,7 @@ async function gui(cauHoi, dsFile, video) {
   else dsFile.forEach((f) => body.append("files", f));
   const cheDo = $("research-mode");
   if (!cheDo.disabled || sau) body.append("research_mode", cheDo.value);
-  if (!sau) {
+  if (!sau && !docTL) {
     const chonAgent = $("agent-select");
     body.append("agent", chonAgent.value || "supervisor");
     const mdl = chonAgent.selectedOptions[0] && chonAgent.selectedOptions[0].dataset.model;
@@ -2364,7 +2370,7 @@ async function gui(cauHoi, dsFile, video) {
   }
 
   try {
-    const data = await api(sau ? "/api/deep_research" : "/api/ask", { method: "POST", body: body, signal: state.boDung.signal });
+    const data = await api(docTL ? "/api/read" : (sau ? "/api/deep_research" : "/api/ask"), { method: "POST", body: body, signal: state.boDung.signal });
     if (data && data.cancelled) throw Object.assign(new Error("cancelled"), { name: "AbortError" });
     const dots = turn.querySelector(".cho");
     const { answer, ...extras } = data;
@@ -2411,7 +2417,7 @@ async function gui(cauHoi, dsFile, video) {
       nut.type = "button";
       nut.className = "thu-lai";
       nut.textContent = "Thử lại";
-      nut.onclick = () => { turn.remove(); gui(cauHoi, dsFile, video); };
+      nut.onclick = () => { turn.remove(); gui(cauHoi, dsFile, video, pdf); };
       const hang = document.createElement("div");
       hang.className = "nut-hang";
       hang.append(nutSua, nut);
@@ -2635,12 +2641,20 @@ function hoiVeAnh(stt) {
    fileDinhKem = anh dau tien (giu cho cac cho chi can biet "co anh hay khong"). */
 const SO_ANH_MOI_TIN = 5;
 let dsFileDinhKem = [];
+let pdfDinhKem = null; // muc 8.1: mot file PDF thay cho anh/video
 let fileDinhKem = null;
 
 function veFileDinhKem() {
   fileDinhKem = dsFileDinhKem[0] || (videoDinhKem ? videoDinhKem.frames[0] : null);
   const chip = $("filechip");
   $("file-input").value = "";
+  if (pdfDinhKem) {
+    $("filechip-ds").innerHTML = '<div class="fc-o fc-pdf" aria-hidden="true">PDF</div>';
+    $("filechip-name").textContent = pdfDinhKem.name;
+    chip.classList.add("show");
+    capNhatNutGui(); veChipAnh(); capNhatChipAnh();
+    return;
+  }
   if (videoDinhKem) {
     $("filechip-ds").innerHTML = '<div class="fc-o"><img src="' + videoDinhKem.poster + '" alt="Khung đầu của video"><span class="fc-so">▶</span></div>';
     $("filechip-name").textContent = "Video " + giayVN(videoDinhKem.duration) + " · " + videoDinhKem.frames.length + " khung";
@@ -2734,6 +2748,15 @@ const giayVN = (t) => String(Math.round(t * 10) / 10).replace(".", ",") + "s";
    Co video trong lua chon -> chuyen sang che do video (mot video mot tin nhan). */
 function themFile(ds) {
   const tatCa = [...(ds || [])];
+  const pdf = tatCa.find((f) => f && (f.type === "application/pdf" || /\.pdf$/i.test(f.name || "")));
+  if (pdf) {
+    if (tatCa.length > 1) toast("Mỗi tin nhắn đọc một file PDF; các file khác được bỏ qua.");
+    if (pdf.size > 15 * 1024 * 1024) { toast("File PDF lớn quá 15MB."); return; }
+    dsFileDinhKem = []; videoDinhKem = null; pdfDinhKem = pdf;
+    veFileDinhKem();
+    return;
+  }
+  pdfDinhKem = null;
   const vd = tatCa.find((f) => f && (f.type || "").startsWith("video/"));
   if (vd) { if (tatCa.length > 1) toast("Mỗi tin nhắn gửi một video; các ảnh đi kèm được bỏ qua."); datVideo(vd); return; }
   if (videoDinhKem) { videoDinhKem = null; }
@@ -2749,6 +2772,7 @@ function themFile(ds) {
 /* Giu ten cu: datFile(null) = bo het (ca video); datFile(f) = chi mot anh nay. */
 function datFile(f) {
   dsFileDinhKem = f ? [f] : [];
+  pdfDinhKem = null;
   videoDinhKem = null;
   veFileDinhKem();
 }
@@ -3032,10 +3056,11 @@ function ganSuKien() {
     if (!q) return;
     const f = dsFileDinhKem.slice();
     const vd = videoDinhKem;
+    const pdf = pdfDinhKem;
     ta.value = "";
     tuGianTextarea();
     datFile(null);
-    gui(q, f, vd);
+    gui(q, f, vd, pdf);
   });
 
   /* --- keo tha anh vao o nhap --- */

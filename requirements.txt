@@ -33,6 +33,8 @@ arxiv==2.1.3
 wikipedia==1.4.0
 
 # --- Utilities ---
+# Doc file PDF cho /api/read (muc 8.1). Pure Python, no compiler, fine on Render Free.
+pypdf==5.9.0
 python-dotenv==1.0.1
 # arxiv==2.1.3 requires requests~=2.32.0 - do NOT loosen this upper bound,
 # pip will pull 2.34 and `pip check` reports a conflict.

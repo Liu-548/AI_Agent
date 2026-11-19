@@ -94,6 +94,19 @@ _research_graph = None
 _supervisor_graph = None
 
 
+# Chon agent truc tiep tren UI (port tu nhanh 14/10): moi agent -> vai tro model trong
+# config, de UI hien dung "model nao dang chay" ma khong lo API key.
+_AGENT_MODEL_ROLES = {
+    "supervisor": "supervisor",
+    "research_agent": "research",
+    "vision_agent": "vision",
+}
+
+
+def _model_spec_for_agent(agent: str) -> str:
+    return getattr(settings, f"model_{_AGENT_MODEL_ROLES[agent]}")
+
+
 def _get_vision_graph():
     global _vision_graph
     if _vision_graph is None:
@@ -1176,6 +1189,8 @@ def ask_supervisor(
     conversation_id: str = Form("", description="De trong = mo hoi thoai moi"),
     project_id: str = Form("", description="Chi dung khi mo hoi thoai moi: tao luon trong project nay"),
     research_mode: str = Form("", description="eco | standard | full - de trong = theo RESEARCH_MODE cua server. Chi co tac dung khi RESEARCH_ARCH=topics"),
+    agent: str = Form("supervisor", description="supervisor (mac dinh, tu dinh tuyen) | research_agent | vision_agent"),
+    model: str = Form("", description="Model UI dang hien cho agent da chon; lech voi cau hinh server -> 422"),
     file: UploadFile = File(
         None, description="Anh (tuy chon) - chi can khi cau hoi lien quan toi hinh anh"
     ),
@@ -1208,6 +1223,16 @@ def ask_supervisor(
     che_do = research_mode.strip().lower()
     if che_do and che_do not in RESEARCH_MODES:
         raise HTTPException(status_code=400, detail=f"research_mode phai la mot trong {list(RESEARCH_MODES)}")
+    agent = (agent or "supervisor").strip()
+    if agent not in _AGENT_MODEL_ROLES:
+        raise HTTPException(
+            status_code=422,
+            detail="Agent không hợp lệ. Chọn supervisor, research_agent hoặc vision_agent.",
+        )
+    selected_model = _model_spec_for_agent(agent)
+    if model and model != selected_model:
+        # UI con giu model cu (server vua doi .env): bao ro thay vi am tham chay model khac.
+        raise HTTPException(status_code=422, detail="Model không khớp với cấu hình hiện tại của agent đã chọn.")
     luu_lich_su = bool(uid)
     hoi_thoai: Optional[dict] = None
     tai_len = [f for f in [file, *(files or [])] if f is not None and f.filename]
@@ -1333,7 +1358,15 @@ def ask_supervisor(
                 f"IMG{so} (t={thoi_diem_video[j]:g}s)" for so, j in zip(anh_kf, chon)
             ) + " (frames of the video above, NOT separate photos)"
 
-        graph = _get_supervisor_graph()
+        if agent == "vision_agent" and saved_paths:
+            # Vision Agent nhan duong dan anh THAT; bi danh IMG<n> chi tool cua supervisor giai duoc.
+            message = f"{question}\nImage: " + ", ".join(str(p) for p in saved_paths)
+        if agent == "research_agent":
+            graph = _get_research_graph()
+        elif agent == "vision_agent":
+            graph = _get_vision_graph()
+        else:
+            graph = _get_supervisor_graph()
         result = graph.invoke(
             {"messages": lich_su + [{"role": "user", "content": message}]},
             config=run_config,
@@ -1353,13 +1386,21 @@ def ask_supervisor(
         # Ket qua tool cua agent con (vd detect_and_count_objects) chi co trong tool_sink.
         for ten, noi_dung in tool_sink.items():
             tool_outputs.setdefault(ten, noi_dung)
-        agents_used, agent_answers = _extract_agent_trace(result)
+        if agent == "supervisor":
+            agents_used, agent_answers = _extract_agent_trace(result)
+        else:
+            agents_used, agent_answers = [agent], {}
         if not answer.strip():
             # Van rong: khong bao gio de UI hien "(khong co noi dung tra ve)". Agent con
             # da tra loi thi UI van hien phan cua tung agent ben duoi cau bao nay.
             answer = TRA_LOI_RONG
 
-        response: dict = {"answer": answer, "agents_used": agents_used}
+        response: dict = {
+            "answer": answer,
+            "agents_used": agents_used,
+            "selected_agent": agent,
+            "selected_model": selected_model,
+        }
         if "research_agent" in agents_used and settings.research_arch == "topics":
             # Che do THUC SU da dung cho luot nay (de UI hien, va de kiem chung nut chon).
             response["research_mode"] = che_do or settings.research_mode
@@ -1437,6 +1478,16 @@ def ask_supervisor(
         raise
     except Exception as exc:  # noqa: BLE001
         raise HTTPException(status_code=502, detail=_loi_ro_rang(exc)) from exc
+
+
+@app.get("/api/agent-options")
+def agent_options():
+    """Cac agent chon duoc tren UI + model dang cau hinh cho tung agent (khong co API key)."""
+    return {
+        "options": [
+            {"agent": ten, "model": _model_spec_for_agent(ten)} for ten in _AGENT_MODEL_ROLES
+        ]
+    }
 
 
 # --------------------------------------------------------------------------- #

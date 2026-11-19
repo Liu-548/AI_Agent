@@ -98,6 +98,14 @@ body.sidebar-hidden .sidebar{margin-left:-280px;}
 .logo svg{width:17px;height:17px;}
 .side-title{font-size:14px;font-weight:650;letter-spacing:-.01em;flex:1;}
 .side-title small{display:block;font-size:11px;font-weight:500;color:var(--muted);letter-spacing:.02em;}
+/* Chon agent truc tiep (port tu nhanh 14/10) */
+.agent-picker{padding:8px 14px 12px;}
+.agent-picker label{display:block;margin:0 0 6px;color:var(--muted);font-size:11px;font-weight:650;letter-spacing:.04em;text-transform:uppercase;}
+.agent-picker select{display:block;width:100%;min-width:0;padding:10px 11px;border:1px solid var(--border);border-radius:10px;
+  background:var(--surface);color:var(--text);font-family:inherit;font-size:12.5px;font-weight:500;line-height:1.35;outline:none;cursor:pointer;}
+.agent-picker select:focus{border-color:var(--accent);box-shadow:0 0 0 2px var(--accent-soft);}
+.agent-picker option{background:var(--surface);color:var(--text);}
+.route-model{color:var(--muted);font-size:11.5px;overflow-wrap:anywhere;}
 
 .icon-btn{
   width:32px;height:32px;min-width:32px;border-radius:9px;
@@ -919,6 +927,15 @@ body.gon .route,body.gon .agent-note{display:none;}
     </button>
   </div>
 
+  <div class="agent-picker">
+    <label for="agent-select">Agent / Chế độ</label>
+    <select id="agent-select" aria-label="Chọn agent">
+      <option value="supervisor">Supervisor (tự định tuyến — mặc định)</option>
+      <option value="research_agent">Research Agent (chỉ tra cứu văn bản)</option>
+      <option value="vision_agent">Vision Agent (chỉ đọc ảnh)</option>
+    </select>
+  </div>
+
   <button class="new-btn" id="btn-new" type="button">
     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5v14M5 12h14"/></svg>
     Cuộc trò chuyện mới
@@ -1636,8 +1653,17 @@ function htmlBubbleUser(noiDung, anhBase64, soAnh, dsAnh, dsSo, video) {
     (anhBase64 ? '<img src="data:image/jpeg;base64,' + anhBase64 + '" alt="Ảnh đã gửi">' + htmlSoAnh(soAnh) : "") + "</div>";
 }
 
-function htmlTuyenDuong(agentsUsed, trace, cheDo) {
+function htmlTuyenDuong(agentsUsed, trace, cheDo, selectedAgent, selectedModel) {
   const pill = (cls, text) => '<span class="pill ' + cls + '"><span class="led"></span>' + text + "</span>";
+  const nhanModel = (chu) => selectedModel ? '<span class="route-model">⚡ ' + chu + ": " + escapeHtml(selectedModel) + "</span>" : "";
+  if (selectedAgent && selectedAgent !== "supervisor") {
+    /* Nguoi dung chon goi thang mot agent: khong co buoc dieu phoi. */
+    let h1 = pill(AGENT_CLASS[selectedAgent] || "supervisor", AGENT_LABEL[selectedAgent] || escapeHtml(selectedAgent));
+    if (selectedAgent === "research_agent" && trace && trace.length) {
+      h1 += [...new Set(trace.map((t) => t.topic))].map((t) => pill("topic", TOPIC_LABEL[t] || t)).join("");
+    }
+    return '<div class="route">' + h1 + nhanModel("Model") + "</div>";
+  }
   let h = pill("supervisor", "Supervisor");
   if (!agentsUsed || !agentsUsed.length) {
     h += '<span class="sep">→</span>' + pill("supervisor", "Tự trả lời");
@@ -1652,7 +1678,7 @@ function htmlTuyenDuong(agentsUsed, trace, cheDo) {
     });
     h += '<span class="sep">→</span>' + pill("supervisor", "Tổng hợp");
   }
-  return '<div class="route">' + h + "</div>";
+  return '<div class="route">' + h + nhanModel("Model điều phối") + "</div>";
 }
 
 /* Agent chu de nao da chay, voi cau hoi con nao, ket qua ra sao - de nguoi cham
@@ -2021,7 +2047,7 @@ function htmlTraLoi(answer, extras, anhNguon) {
   if (e.warnings && e.warnings.length) {
     html += '<div class="warn">' + e.warnings.map(escapeHtml).join("<br>") + "</div>";
   }
-  html += htmlTuyenDuong(e.agents_used, e.research_trace, e.research_mode);
+  html += htmlTuyenDuong(e.agents_used, e.research_trace, e.research_mode, e.selected_agent, e.selected_model);
   html += htmlTrace(e.research_trace);
 
   const tra = e.agent_answers || {};
@@ -2320,6 +2346,12 @@ async function gui(cauHoi, dsFile, video) {
   else dsFile.forEach((f) => body.append("files", f));
   const cheDo = $("research-mode");
   if (!cheDo.disabled || sau) body.append("research_mode", cheDo.value);
+  if (!sau) {
+    const chonAgent = $("agent-select");
+    body.append("agent", chonAgent.value || "supervisor");
+    const mdl = chonAgent.selectedOptions[0] && chonAgent.selectedOptions[0].dataset.model;
+    if (mdl) body.append("model", mdl);
+  }
 
   try {
     const data = await api(sau ? "/api/deep_research" : "/api/ask", { method: "POST", body: body, signal: state.boDung.signal });
@@ -3275,7 +3307,25 @@ async function luuMove() {
   veChanTrang();
   napDanhSach();
   ganNutCheDo();
+  napLuaChonAgent();
 })();
+
+/* Chon agent: hoi server model dang cau hinh cho tung agent de hien len route.
+   Server cu chua co /api/agent-options -> van chon duoc, chi khong hien model. */
+async function napLuaChonAgent() {
+  const sel = $("agent-select");
+  try {
+    const data = await api("/api/agent-options");
+    (data.options || []).forEach((o) => {
+      const opt = [...sel.options].find((x) => x.value === o.agent);
+      if (opt) opt.dataset.model = o.model || "";
+    });
+  } catch (e) { /* bo qua */ }
+  let daLuu = "";
+  try { daLuu = localStorage.getItem("vaai_agent") || ""; } catch (e) {}
+  if ([...sel.options].some((x) => x.value === daLuu)) sel.value = daLuu;
+  sel.onchange = () => { try { localStorage.setItem("vaai_agent", sel.value); } catch (e) {} };
+}
 
 /* Nut chon che do tra cuu. Server quyet dinh co dung duoc khong: chi RESEARCH_ARCH=topics
    moi co SearchProfile, che do "single" thi nut bi khoa (gui len cung khong co tac dung). */

@@ -381,6 +381,12 @@ body.gon .route,body.gon .agent-note{display:none;}
 .tom-tat:not(:empty){margin-top:10px;padding:10px 13px;border-radius:10px;background:var(--surface-2);}
 .tom-tat .lbl{font-size:11px;color:var(--muted);font-weight:650;display:block;margin-bottom:4px;letter-spacing:.02em;}
 .chu-btn{font-size:12.5px;font-weight:700;width:auto;padding:0 7px;}
+/* Ban nhap luc stream (muc 8.6). .cho/.answer co display rieng -> phai ep [hidden]. */
+.cho[hidden],.answer.nhap[hidden]{display:none;}
+.answer.nhap .nhap-tt{font-weight:500;color:var(--muted);font-size:11.5px;}
+.answer.nhap .md > :last-child::after{content:"▍";margin-left:1px;color:var(--supervisor);animation:nhapNhay 1s steps(1) infinite;}
+@keyframes nhapNhay{50%{opacity:0;}}
+@media (prefers-reduced-motion:reduce){.answer.nhap .md > :last-child::after{animation:none;}}
 /* Goi y cau hoi tiep theo (muc 8.2) */
 .fc-pdf{display:flex;align-items:center;justify-content:center;font-size:10px;font-weight:700;color:var(--research);
   border:1px solid var(--border);border-radius:8px;width:38px;height:38px;}
@@ -2375,7 +2381,15 @@ async function gui(cauHoi, dsFile, video, pdf, review) {
   }
 
   try {
-    const data = await api(review ? "/api/review" : docTL ? "/api/read" : (sau ? "/api/deep_research" : "/api/ask"), { method: "POST", body: body, signal: state.boDung.signal });
+    let data = null;
+    const duongThuong = review ? "/api/review" : docTL ? "/api/read" : (sau ? "/api/deep_research" : "/api/ask");
+    if (duongThuong === "/api/ask" && window.ReadableStream && window.TextDecoder) {
+      /* Muc 8.6: chu cua Supervisor hien dan. Server cu chua co /api/ask_stream -> null -> goi nhu cu. */
+      const nhap = taoBanNhap(turn);
+      try { data = await apiStream("/api/ask_stream", body, nhap.nhan, state.boDung.signal); }
+      finally { nhap.xoa(); }
+    }
+    if (data === null) data = await api(duongThuong, { method: "POST", body: body, signal: state.boDung.signal });
     if (data && data.cancelled) throw Object.assign(new Error("cancelled"), { name: "AbortError" });
     const dots = turn.querySelector(".cho");
     const { answer, ...extras } = data;
@@ -3356,6 +3370,87 @@ async function luuMove() {
   ganNutCheDo();
   napLuaChonAgent();
 })();
+
+/* Streaming (muc 8.6): POST roi doc SSE "data: {...}". Tra response cua /api/ask khi gap su
+   kien "done"; null neu server chua co endpoint nay (de goi /api/ask nhu cu). */
+async function apiStream(path, body, onEvent, signal) {
+  const headers = state.token ? { "Authorization": "Bearer " + state.token } : {};
+  const res = await fetch(state.apiBase + path, { method: "POST", body: body, headers: headers, signal: signal });
+  const hetPhien = () => { dangXuat(true); return new Error("Phiên đăng nhập đã hết hạn, vui lòng đăng nhập lại."); };
+  if (res.status === 404 || res.status === 405) return null;
+  if (!res.ok || !res.body) {
+    let d = null;
+    try { d = await res.json(); } catch (e) { d = null; }
+    if (res.status === 401 && state.loginRequired) throw hetPhien();
+    const msg = (d && d.detail) || ("Lỗi máy chủ (mã " + res.status + ").");
+    throw new Error(typeof msg === "string" ? msg : JSON.stringify(msg));
+  }
+  const reader = res.body.getReader();
+  const dec = new TextDecoder();
+  let buf = "";
+  for (;;) {
+    const { value, done } = await reader.read();
+    if (done) break;
+    buf += dec.decode(value, { stream: true });
+    let i;
+    while ((i = buf.indexOf("\n\n")) >= 0) {
+      const khoi = buf.slice(0, i);
+      buf = buf.slice(i + 2);
+      const dl = khoi.split("\n").filter((l) => l.startsWith("data: ")).map((l) => l.slice(6)).join("\n");
+      if (!dl) continue;   /* dong ": ping" giu ket noi */
+      const ev = JSON.parse(dl);
+      if (ev.type === "done") return ev.data;
+      if (ev.type === "error") {
+        if (ev.status === 401 && state.loginRequired) throw hetPhien();
+        throw new Error(typeof ev.detail === "string" ? ev.detail : JSON.stringify(ev.detail));
+      }
+      onEvent(ev);
+    }
+  }
+  throw new Error("Kết nối bị ngắt trước khi có câu trả lời. Hãy thử lại.");
+}
+
+/* Ban nhap trong luc stream: chu Supervisor dang viet, ve lai moi khung hinh. Su kien "tool"
+   = Supervisor vua quyet dinh goi agent con -> chu viet truoc do khong phai cau tra loi cuoi,
+   xoa nhap va hien lai hieu ung cho. Ban chinh thuc (htmlTraLoi) ve de len khi xong. */
+const TEN_TOOL_CHO = { research_agent_tool: "Research Agent", vision_agent_tool: "Vision Agent" };
+function taoBanNhap(turn) {
+  const cho = turn.querySelector(".cho");
+  const el = document.createElement("div");
+  el.className = "answer nhap";
+  el.hidden = true;
+  el.innerHTML = '<div class="who">Supervisor <span class="nhap-tt">đang viết…</span></div><div class="md"></div>';
+  if (cho) cho.before(el);
+  let chu = "", hen = 0;
+  const ve = () => {
+    hen = 0;
+    /* Chi bam day khi nguoi dung dang o cuoi; ho cuon len doc thi de yen. */
+    const s = $("scroll");
+    const oCuoi = s.scrollHeight - s.scrollTop - s.clientHeight < 120;
+    el.querySelector(".md").innerHTML = renderMd(chu);
+    if (oCuoi) xuongCuoi();
+  };
+  return {
+    nhan(ev) {
+      if (ev.type === "tool") {
+        chu = "";
+        el.hidden = true;
+        if (cho) cho.hidden = false;
+        if (TEN_TOOL_CHO[ev.name]) toast("Đang hỏi " + TEN_TOOL_CHO[ev.name] + "…");
+        return;
+      }
+      if (ev.type !== "token") return;
+      chu += ev.text;
+      if (el.hidden) { el.hidden = false; if (cho) cho.hidden = true; }
+      if (!hen) hen = requestAnimationFrame(ve);
+    },
+    xoa() {
+      if (hen) cancelAnimationFrame(hen);
+      el.remove();
+      if (cho) cho.hidden = false;
+    },
+  };
+}
 
 /* Goi y 2-3 cau hoi tiep theo duoi cau tra loi MOI NHAT. Chay nen, khong chan gi:
    loi (model qua tai, server cu chua co /api/suggest) thi im lang, khong hien gi. */

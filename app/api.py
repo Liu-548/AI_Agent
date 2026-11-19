@@ -33,11 +33,11 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Dict, List, Optional
 
-from fastapi import FastAPI, File, Form, Header, HTTPException, UploadFile
+from fastapi import FastAPI, File, Form, Header, HTTPException, Request, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, StreamingResponse
 
-from app import auth, image_memory, store
+from app import auth, image_memory, store, streaming
 from app.core.config import RESEARCH_MODES, settings
 from app.agents.vision_agent.image_utils import chuan_hoa_huong_anh, mo_anh_dung_huong
 from app.agents.vision_agent.labels import dung_cau_hoi, loc_theo_lop, lop_tu_cau_hoi, nhan_viet
@@ -1367,9 +1367,9 @@ def ask_supervisor(
             graph = _get_vision_graph()
         else:
             graph = _get_supervisor_graph()
-        result = graph.invoke(
-            {"messages": lich_su + [{"role": "user", "content": message}]},
-            config=run_config,
+        # chay_graph = graph.invoke, tru khi dang chay qua /api/ask_stream (stream token).
+        result = streaming.chay_graph(
+            graph, {"messages": lich_su + [{"role": "user", "content": message}]}, run_config
         )
         answer = _final_answer(result)
         if not answer.strip():
@@ -1377,9 +1377,8 @@ def ask_supervisor(
         if not answer.strip() and lich_su and not _tool_messages(result):
             # Supervisor tra RONG ma chua goi tool nao (chua ton luot Gemini): gan nhu
             # luon la do lich su qua dai. Thu lai MOT lan chi voi luot gan nhat.
-            result = graph.invoke(
-                {"messages": lich_su[-2:] + [{"role": "user", "content": message}]},
-                config=run_config,
+            result = streaming.chay_graph(
+                graph, {"messages": lich_su[-2:] + [{"role": "user", "content": message}]}, run_config
             )
             answer = _final_answer(result)
         tool_outputs = _collect_tool_outputs(result)
@@ -1478,6 +1477,59 @@ def ask_supervisor(
         raise
     except Exception as exc:  # noqa: BLE001
         raise HTTPException(status_code=502, detail=_loi_ro_rang(exc)) from exc
+
+
+@app.post("/api/ask_stream")
+async def ask_supervisor_stream(request: Request, authorization: Optional[str] = Header(None)):
+    """Giong HET /api/ask (cung truong form, cung luu lich su) nhung tra ve SSE: chu cua
+    supervisor hien dan trong luc chay, cuoi cung la su kien "done" chua response cua /api/ask.
+    Xem app/streaming.py. Truong form doc theo chu ky cua ask_supervisor nen them tham so
+    moi vao /api/ask thi endpoint nay tu theo."""
+    import inspect
+    import typing
+
+    from fastapi import params as fa_params
+
+    form = await request.form()
+    goi_y = typing.get_type_hints(ask_supervisor)
+
+    async def _sao(f):
+        # Chep file vao bo nho: FastAPI co the dong file upload goc truoc khi luong phu doc.
+        return UploadFile(file=io.BytesIO(await f.read()), filename=f.filename, headers=f.headers)
+
+    kw: dict = {}
+    try:
+        for ten, ts in inspect.signature(ask_supervisor).parameters.items():
+            mac_dinh = ts.default
+            if isinstance(mac_dinh, fa_params.Header):
+                kw[ten] = authorization
+            elif isinstance(mac_dinh, fa_params.File):
+                if typing.get_origin(goi_y.get(ten)) is list:
+                    ds = [await _sao(x) for x in form.getlist(ten) if hasattr(x, "filename")]
+                    kw[ten] = ds or None
+                else:
+                    x = form.get(ten)
+                    kw[ten] = await _sao(x) if hasattr(x, "filename") else None
+            else:
+                v = form.get(ten)
+                if not isinstance(v, str):
+                    if mac_dinh.is_required():
+                        raise HTTPException(status_code=422, detail=f"Thiếu trường {ten}.")
+                    kw[ten] = mac_dinh.default
+                elif isinstance(mac_dinh.default, float):
+                    try:
+                        kw[ten] = float(v or 0)
+                    except ValueError as exc:
+                        raise HTTPException(status_code=422, detail=f"Trường {ten} phải là số.") from exc
+                else:
+                    kw[ten] = v
+    finally:
+        await form.close()  # da chep het file vao bo nho (hoac loi): dong file tam goc
+    return StreamingResponse(
+        streaming.chay_va_day(lambda: ask_supervisor(**kw)),
+        media_type="text/event-stream",
+        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+    )
 
 
 @app.get("/api/agent-options")

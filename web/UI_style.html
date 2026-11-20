@@ -3462,7 +3462,9 @@ async function napGoiY(turn, cauHoi, answer) {
   body.append("answer", answer);
   let ds = [];
   try { ds = (await api("/api/suggest", { method: "POST", body: body })).suggestions || []; } catch (e) { return; }
-  if (!ds.length || !turn.isConnected || state.sending) return;
+  /* Bo goi y neu nguoi dung da hoi tiep (luot nay khong con la luot cuoi). KHONG xet
+     state.sending: luc /api/suggest tra ve, gui() co the van dang nap lai sidebar. */
+  if (!ds.length || !turn.isConnected || turn !== $("thread").lastElementChild) return;
   const hop = document.createElement("div");
   hop.className = "goi-y";
   hop.innerHTML = '<span class="lbl">Hỏi tiếp</span>' +

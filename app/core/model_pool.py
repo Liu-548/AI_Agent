@@ -171,7 +171,11 @@ def xoa_so_nghi() -> None:
 # 3b. Phân loại lỗi: có nên chuyển model không, cất model này bao lâu
 # --------------------------------------------------------------------------- #
 NGHI_PHUT = 60.0
-NGHI_QUA_TAI = 30.0
+# Quá tải (503) thường kéo dài vài phút; treo / 504 DEADLINE_EXCEEDED thì một lượt đã mất gần
+# 1 phút (đo thật 28/11/2026: gemini-3.8-flash trả 504 sau 58.8 s) -> cất lâu hơn để không
+# lượt sau nào cũng mất thêm 1 phút chờ đúng model đó.
+NGHI_QUA_TAI = 120.0
+NGHI_TREO = 600.0
 NGHI_NGAY = 3600.0        # hết hạn mức NGÀY: cất 1 giờ rồi thử lại (Groq tính TPD cuốn chiếu)
 NGHI_MODEL_BI_GO = 86400.0
 
@@ -213,8 +217,8 @@ def phan_loai_loi(exc: BaseException) -> Tuple[bool, float, str]:
     thap = msg.lower()
     ma = _ma_http(exc)
 
-    if ten in _TEN_LOI_TIMEOUT or "timed out" in thap or "deadline exceeded" in thap:
-        return True, NGHI_PHUT, "quá thời gian chờ"
+    if ten in _TEN_LOI_TIMEOUT or "timed out" in thap or "deadline" in thap or ma == 504:
+        return True, NGHI_TREO, "quá thời gian chờ"
     if ma == 413 or "request too large" in thap or "context_length" in thap or "maximum context" in thap:
         # Yêu cầu NÀY quá lớn với model này (vd trần 8K TPM của Groq) — model vẫn dùng được cho
         # yêu cầu nhỏ hơn, nên chỉ bỏ qua cho lượt này, không cất.
@@ -230,7 +234,7 @@ def phan_loai_loi(exc: BaseException) -> Tuple[bool, float, str]:
             giay = cho if cho and cho >= NGHI_PHUT else NGHI_NGAY
             return True, min(giay, NGHI_MODEL_BI_GO), "hết hạn mức ngày"
         return True, min(cho or NGHI_PHUT, NGHI_MODEL_BI_GO), "hết hạn mức"
-    if ma in (500, 502, 503, 504) or "unavailable" in thap or "overloaded" in thap or "high demand" in thap:
+    if ma in (500, 502, 503) or "unavailable" in thap or "overloaded" in thap or "high demand" in thap:
         return True, NGHI_QUA_TAI, "nhà cung cấp quá tải"
     if (
         ma == 404 or "decommissioned" in thap or "no longer available" in thap
@@ -261,18 +265,38 @@ def thu_tu_thu(ung_vien: Sequence[UngVien]) -> List[UngVien]:
     return [min(ung_vien, key=lambda uv: het_nghi_luc(uv[0]))]
 
 
+# Trần TOKEN/PHÚT (vd 8K TPM của Groq) thường chỉ bắt chờ vài giây. Chờ ngần ấy rồi gọi lại
+# CHÍNH model đó rẻ hơn nhiều so với nhảy sang model sau (Gemini Flash: 15-40 s/lượt và chỉ
+# vài chục lượt/ngày). Phát hiện khi chạy câu hỏi thật 28/11/2026: Groq báo 429 rồi vài giây
+# sau lại dùng được, trong khi pool đã đốt lượt Gemini.
+CHO_NGAN_TOI_DA = 8.0
+
+
+def _goi_co_cho_ngan(goi: Callable[[Any], Any], model: Any) -> Any:
+    try:
+        return goi(model)
+    except Exception as exc:  # noqa: BLE001
+        chuyen, giay, ly_do = phan_loai_loi(exc)
+        if not (chuyen and ly_do == "hết hạn mức" and 0 < giay <= CHO_NGAN_TOI_DA):
+            raise
+        time.sleep(giay + 0.2)
+        return goi(model)
+
+
 def chay_lan_luot(vai_tro: str, ung_vien: Sequence[UngVien], goi: Callable[[Any], Any]) -> Tuple[str, Any]:
     """Gọi `goi(model)` với từng ứng viên tới khi được. -> (spec đã trả lời, kết quả)."""
     loi_cuoi: Optional[BaseException] = None
     bo_qua: List[str] = []
     for spec, model in thu_tu_thu(ung_vien):
         try:
-            kq = goi(model)
+            kq = _goi_co_cho_ngan(goi, model)
         except Exception as exc:  # noqa: BLE001 - phân loại ngay bên dưới
             chuyen, giay, ly_do = phan_loai_loi(exc)
             if not chuyen:
                 raise
             danh_dau_nghi(spec, giay, ly_do)
+            if giay:
+                ly_do = f"{ly_do}, cất {giay:.0f}s"
             _LOG.warning("model_pool[%s]: %s lỗi (%s: %s) -> thử model kế tiếp",
                          vai_tro, spec, ly_do, type(exc).__name__)
             bo_qua.append(f"{spec} ({ly_do})")

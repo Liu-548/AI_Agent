@@ -70,7 +70,8 @@ class ModelLoi(BaseChatModel):
 
 
 @pytest.fixture(autouse=True)
-def _so_nghi_sach():
+def _so_nghi_sach(monkeypatch):
+    monkeypatch.setattr(mp.time, "sleep", lambda giay: None)   # không ngồi chờ thật trong test
     mp.xoa_so_nghi()
     mp.xoa_cache_catalog()
     yield
@@ -158,10 +159,11 @@ def test_danh_muc_that_viec_anh_khong_lay_model_chi_doc_chu():
         (LoiGia(LOI_GROQ_TPM, 429), True, 2.5, 2.5),
         (LoiGia(LOI_GEMINI_NGAY), True, mp.NGHI_NGAY, mp.NGHI_NGAY),  # 20s của Gemini không đáng tin
         (LoiGia("Request too large for model on tokens per minute (TPM): Limit 8000", 413), True, 0, 0),
-        (LoiGia("This model is currently experiencing high demand", 503), True, 30, 30),
+        (LoiGia("This model is currently experiencing high demand", 503), True, mp.NGHI_QUA_TAI, mp.NGHI_QUA_TAI),
         (LoiGia("The model `llama-3.3-70b` has been decommissioned", 400), True, mp.NGHI_MODEL_BI_GO, mp.NGHI_MODEL_BI_GO),
         (LoiGia("models/gemini-2.5-flash is no longer available to new users", 404), True, mp.NGHI_MODEL_BI_GO, mp.NGHI_MODEL_BI_GO),
-        (TimeoutError("timed out"), True, 60, 60),
+        (TimeoutError("timed out"), True, mp.NGHI_TREO, mp.NGHI_TREO),
+        (LoiGia("504 DEADLINE_EXCEEDED. Deadline expired before operation could complete.", 504), True, mp.NGHI_TREO, mp.NGHI_TREO),
         (LoiGia("tool_use_failed: Failed to call a function", 400), True, 0, 0),
         (ValueError("bug trong code của mình"), False, 0, 0),
         (KeyError("messages"), False, 0, 0),
@@ -192,6 +194,29 @@ def test_het_token_thi_chuyen_model_ke_tiep_va_cat_model_cu():
     # Lượt sau bỏ qua a luôn, không đốt thêm một request vào model đã cạn.
     pool.invoke([HumanMessage(content="hi")])
     assert a.so_lan == 1 and b.so_lan == 2
+
+
+class ModelLoiMotLan(ModelLoi):
+    """Ném `loi` ở lần gọi đầu, các lần sau trả lời bình thường (vd trần token/phút của Groq)."""
+
+    def _generate(self, messages, stop=None, run_manager=None, **kwargs):
+        self._so_lan += 1
+        if self._so_lan == 1:
+            raise self.loi
+        return ChatResult(generations=[ChatGeneration(message=AIMessage(content=self.tra_loi))])
+
+
+def test_tran_token_phut_cho_vai_giay_roi_goi_lai_chinh_model_do():
+    a = ModelLoiMotLan(loi=LoiGia(LOI_GROQ_TPM, 429), tra_loi="từ a")
+    b = ModelLoi(tra_loi="từ b")
+    msg = _pool(("groq:a", a), ("google:c", b)).invoke("hi")
+    assert msg.content == "từ a" and a.so_lan == 2 and b.so_lan == 0
+
+
+def test_het_han_muc_ngay_thi_khong_cho_ma_chuyen_luon():
+    a = ModelLoi(loi=LoiGia(LOI_GROQ_TPD, 429))
+    _pool(("groq:a", a), ("google:c", ModelLoi())).invoke("hi")
+    assert a.so_lan == 1
 
 
 def test_so_nghi_dung_chung_giua_cac_vai_tro():

@@ -899,6 +899,9 @@ body.gon .route,body.gon .agent-note{display:none;}
 </head>
 <body class="sidebar-hidden">
 <script>
+/* URL xem truoc cua cac anh dang dinh kem (xem veChip...). */
+let urlChipCu = [];
+
   /* Chay TRUOC khi trinh duyet ve giao dien: man hinh rong thi mo san sidebar,
      dien thoai thi de dong. Lam o day thay vi trong script cuoi trang de nguoi
      dung khong thay sidebar nhay mot cai roi moi bien mat. */
@@ -2687,8 +2690,11 @@ function veFileDinhKem() {
     return;
   }
   const n = dsFileDinhKem.length;
+  /* Moi lan ve lai chip lai tao URL moi cho anh xem truoc: thu hoi URL cu de khong ro bo nho. */
+  urlChipCu.forEach((u) => URL.revokeObjectURL(u));
+  urlChipCu = dsFileDinhKem.map((f) => URL.createObjectURL(f));
   $("filechip-ds").innerHTML = dsFileDinhKem.map((f, i) =>
-    '<div class="fc-o"><img src="' + URL.createObjectURL(f) + '" alt="Ảnh đính kèm ' + (i + 1) + '">' +
+    '<div class="fc-o"><img src="' + urlChipCu[i] + '" alt="Ảnh đính kèm ' + (i + 1) + '">' +
     (n > 1 ? '<span class="fc-so">' + (i + 1) + "</span>" : "") +
     '<button type="button" data-bo-anh="' + i + '" title="Bỏ ảnh này" aria-label="Bỏ ảnh ' + (i + 1) + '">' +
     '<svg viewBox="0 0 24 24" width="10" height="10" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round"><path d="M18 6 6 18M6 6l12 12"/></svg></button></div>'

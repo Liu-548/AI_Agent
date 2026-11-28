@@ -34,7 +34,8 @@ def agent_model_details(
 
     details = []
     for agent_name in selected:
-        agent_label, role = _AGENT_DETAILS[agent_name]
+        # Agent ngoài bảng (vd agent mới thêm vào registry) vẫn hiển thị được, không KeyError.
+        agent_label, role = _AGENT_DETAILS.get(agent_name, (agent_name, "supervisor"))
         details.append(_details_for_role(agent_label, role, config))
     return details
 

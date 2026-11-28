@@ -66,11 +66,11 @@ async def lifespan(app: FastAPI):
 app = FastAPI(title="Visual Agentic AI - API", version="0.2.0", lifespan=lifespan)
 
 # Web UI duoc chinh FastAPI phuc vu (xem endpoint "/" o cuoi file) nen thuc te
-# la cung origin, khong can CORS. Van giu "*" de ai muon mo file HTML truc tiep
-# tu o dia hay host frontend rieng van goi duoc.
+# la cung origin, khong can CORS. CORS_ORIGINS mac dinh "*" cho may dev (mo file
+# HTML truc tiep van goi duoc); khi trien khai dat dung ten mien (render.yaml).
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
+    allow_origins=[o.strip() for o in settings.cors_origins.split(",") if o.strip()] or ["*"],
     allow_methods=["*"],
     allow_headers=["*"],
 )
@@ -231,6 +231,10 @@ def chuan_trich_dan(text: str) -> str:
     return re.sub(r"\bgn[\u2010-\u2015\u2212]([0-9a-f]{8})\b", r"gn-\1", text)
 
 
+CANH_BAO_NGUON_RUT = (
+    "**Lưu ý:** {n} nguồn được trích ở trên đã bị rút bài (retracted/withdrawn) theo OpenAlex/arXiv, "
+    "không nên dùng làm căn cứ."
+)
 _SO_TRICH_RE = re.compile(r"\[(\d{1,3})\]")
 _DONG_NGUON_RE = re.compile(r"^\W*(NGUỒN|NGUON|Nguồn|SOURCES?)\b.*$", re.MULTILINE)
 
@@ -255,6 +259,23 @@ def bu_danh_sach_nguon(answer: str, result: dict) -> str:
         if so_trong_muc & set(_SO_TRICH_RE.findall(answer)):
             return chuan_trich_dan(answer.rstrip() + "\n\n" + muc)
     return answer
+
+
+def kiem_tra_nguon_rut(answer: str, tool_outputs: Dict[str, str], result: Optional[dict] = None) -> List[str]:
+    """Nguồn đã bị rút (Retracted/Withdrawn) mà câu trả lời vẫn trích. Trước đây kiểm tra này chỉ
+    chạy ở CLI và Streamlit; web thêm một dòng cảnh báo vào câu trả lời để người dùng thấy."""
+    from app.core.authenticity import kiem_tra_xac_thuc
+
+    if not answer:
+        return []
+    texts = list(tool_outputs.values())
+    for _ten, _nd, artifact in _tool_messages(result or {}):   # bằng chứng của agent chủ đề
+        if isinstance(artifact, dict) and artifact.get("evidence"):
+            texts.append(artifact["evidence"])
+    try:
+        return kiem_tra_xac_thuc(answer, texts)
+    except Exception:  # noqa: BLE001 - kiểm tra phụ, không được làm hỏng câu trả lời
+        return []
 
 
 def _collect_tool_outputs(result: dict) -> Dict[str, str]:
@@ -1422,6 +1443,9 @@ def ask_supervisor(
         else:
             agents_used, agent_answers = [agent], {}
         answer = bu_danh_sach_nguon(answer, result)
+        nguon_rut = kiem_tra_nguon_rut(answer, tool_outputs, result)
+        if nguon_rut:
+            answer = answer.rstrip() + "\n\n" + CANH_BAO_NGUON_RUT.format(n=len(nguon_rut))
         if not answer.strip():
             # Van rong: khong bao gio de UI hien "(khong co noi dung tra ve)". Agent con
             # da tra loi thi UI van hien phan cua tung agent ben duoi cau bao nay.
@@ -1433,6 +1457,8 @@ def ask_supervisor(
             "selected_agent": agent,
             "selected_model": selected_model,
         }
+        if nguon_rut:
+            response["canh_bao_nguon"] = nguon_rut
         if "research_agent" in agents_used and settings.research_arch == "topics":
             # Che do THUC SU da dung cho luot nay (de UI hien, va de kiem chung nut chon).
             response["research_mode"] = che_do or settings.research_mode

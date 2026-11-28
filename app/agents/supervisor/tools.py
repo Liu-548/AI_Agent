@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import inspect
+import logging
 import re
+import threading
 import time
 from typing import Any, Optional, Tuple
 
@@ -18,6 +20,11 @@ from app.agents.vision_agent.tools import can_dem_vat_the, tra_loi_truc_tiep
 from app.agents.vision_agent.labels import dung_cau_hoi
 from app.agents.vision_agent.topics import chon_chu_de, dung_chu_de, khong_dau
 from app.core.contracts import tool_error
+
+_LOG = logging.getLogger(__name__)
+# Nhiều yêu cầu cùng tới lúc server vừa khởi động có thể cùng thấy cache rỗng và dựng
+# trùng agent con (tốn thời gian, tốn RAM). Khoá này cho đúng một luồng dựng.
+_KHOA_CACHE = threading.Lock()
 
 # Bí danh ảnh trong bộ nhớ hội thoại: "IMG3" (xem app/image_memory.py). Tầng web
 # liệt kê ảnh cho supervisor bằng mã này thay vì đường dẫn file dài, rồi đưa một
@@ -46,23 +53,26 @@ def get_research_agent(mode: Optional[str] = None):
     from app.core import config as app_config
 
     if mode and app_config.settings.research_arch_hop_le() == "topics":
-        if mode not in _research_agent_theo_che_do:
-            from app.agents.research_agent.lead import build_research_lead
-            from app.agents.research_agent.profiles import get_profile
+        with _KHOA_CACHE:
+            if mode not in _research_agent_theo_che_do:
+                from app.agents.research_agent.lead import build_research_lead
+                from app.agents.research_agent.profiles import get_profile
 
-            _research_agent_theo_che_do[mode] = build_research_lead(profile=get_profile(mode))
-        return _research_agent_theo_che_do[mode]
-    if _research_agent_instance is None:
-        _research_agent_instance = build_research_agent()
-    return _research_agent_instance
+                _research_agent_theo_che_do[mode] = build_research_lead(profile=get_profile(mode))
+            return _research_agent_theo_che_do[mode]
+    with _KHOA_CACHE:
+        if _research_agent_instance is None:
+            _research_agent_instance = build_research_agent()
+        return _research_agent_instance
 
 
 def get_vision_agent():
     """Tái sử dụng instance của Vision Agent."""
     global _vision_agent_instance
-    if _vision_agent_instance is None:
-        _vision_agent_instance = build_vision_agent()
-    return _vision_agent_instance
+    with _KHOA_CACHE:
+        if _vision_agent_instance is None:
+            _vision_agent_instance = build_vision_agent()
+        return _vision_agent_instance
 
 
 def reset_sub_agent_instances():
@@ -148,7 +158,8 @@ def _giu_ngan_sach(agent_name: str, config: Optional[dict]) -> Optional[str]:
     )
 
 
-def _chay_agent_con(agent, query: str, config: Optional[dict] = None, agent_name: Optional[str] = None):
+def _chay_agent_con(agent, query: str, config: Optional[dict] = None, agent_name: Optional[str] = None,
+                    da_giu_ngan_sach: bool = False):
     """Chạy agent con, trả (câu trả lời cuối, artifact cho web UI).
 
     Đây là nơi DUY NHẤT supervisor chạm vào agent con, nên mọi lớp bảo vệ nằm ở đây:
@@ -169,9 +180,10 @@ def _chay_agent_con(agent, query: str, config: Optional[dict] = None, agent_name
     if not callable(getattr(agent, "invoke", None)):
         return _loi_agent("SUB_AGENT_INVALID", ten, "object has no invoke() method."), {}
 
-    het_luot = _giu_ngan_sach(ten, config)
-    if het_luot:
-        return het_luot, {}
+    if not da_giu_ngan_sach:   # vision_tool đã xin lượt từ đầu (tính cả các đường tắt)
+        het_luot = _giu_ngan_sach(ten, config)
+        if het_luot:
+            return het_luot, {}
 
     config_con = _config_cho_agent_con(config)
     result = None
@@ -407,7 +419,9 @@ def thu_tra_loi_truc_tiep(query: str, image_path: Optional[str]) -> Optional[str
             return None
         cau_hoi = query.replace(ref, "").strip() or query
         ket_qua = tra_loi_truc_tiep(ref, cau_hoi)
-    except Exception:  # noqa: BLE001
+    except Exception as exc:  # noqa: BLE001 - đường nhanh hỏng thì đi đường agent, nhưng phải để lại dấu vết
+        _LOG.warning("vision: duong tra loi nhanh loi (%s: %s), chuyen sang vision agent",
+                     type(exc).__name__, str(exc)[:200])
         return None
     return None if ket_qua.startswith("ERROR:") else ket_qua
 
@@ -492,6 +506,12 @@ def vision_tool(
     the user asks to COMPARE 2-5 remembered images: then pass all their ids in one
     call, comma-separated, e.g. image_path="IMG1,IMG3".
     """
+    # Mọi đường đi của công cụ ảnh (kể cả các đường tắt gọi thẳng model) đều tốn lượt LLM,
+    # nên xin MỘT lượt CallBudget ngay từ đầu thay vì chỉ khi chạy vision agent đầy đủ.
+    het_luot = _giu_ngan_sach("vision_agent", config)
+    if het_luot:
+        return het_luot, {}
+
     # Nhiều ảnh: CHỈ so sánh khi câu hỏi có ý so sánh; không thì trả lời từng ảnh riêng.
     ds_so = cac_bi_danh(query, image_path)
     # Khung hình chính của video (IMG901+): xem cùng lúc như MỘT cảnh theo thời gian.
@@ -528,7 +548,8 @@ def vision_tool(
         nhanh = thu_tra_loi_truc_tiep(query, image_path)
         if nhanh is not None:
             return nhanh, {}
-        return _chay_agent_con(get_vision_agent(), full_query, config, agent_name="vision_agent")
+        return _chay_agent_con(get_vision_agent(), full_query, config, agent_name="vision_agent",
+                               da_giu_ngan_sach=True)
 
 
 def make_sub_agent_tool(agent: Any) -> BaseTool:

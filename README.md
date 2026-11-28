@@ -1,16 +1,19 @@
-# Visual Agentic AI — Multi-Agent System with Supervisor Architecture
+# Visual Agentic AI — Research Agent theo kiến trúc Supervisor
 
 Hệ thống multi-agent theo kiến trúc **Supervisor** dựng trên LangGraph, gồm:
 
-| Agent | Vai trò | Tool |
+| Agent | Vai trò | Công cụ supervisor gọi |
 |---|---|---|
-| `supervisor` | Điều phối trung tâm, quyết định giao việc cho agent nào, tổng hợp câu trả lời | handoff tools |
-| `research_agent` | Tìm bài báo khoa học và tra cứu khái niệm | `arxiv_search`, `wikipedia_search` |
-| `vision_agent` | Mô tả ảnh, phát hiện và đếm vật thể | `image_describer`, `detect_and_count_objects` |
+| `supervisor` | Điều phối trung tâm, quyết định giao việc cho agent nào, tổng hợp câu trả lời | `research_agent_tool`, `vision_agent_tool` |
+| `research_agent` | Tìm bài báo khoa học, tin tức, khái niệm... (chế độ `topics`: research lead điều phối 10 agent chủ đề) | `paper_search`, `wikipedia_search`, công cụ của các agent chủ đề |
+| `vision_agent` | Mô tả ảnh, phát hiện và đếm vật thể, so sánh nhiều ảnh, video ngắn | `image_describer`, `detect_and_count_objects` |
 
-Hai agent con chạy theo **ReAct** (Thought → Action → Observation). Supervisor chuyển
-quyền điều khiển bằng handoff tool `transfer_to_<agent_name>` và nhận lại qua
-`transfer_back_to_supervisor`.
+Các agent con chạy theo **ReAct** (Thought → Action → Observation). Supervisor dùng kiểu
+**supervisor as tool**: mỗi agent con được bọc thành một công cụ (`research_agent_tool`,
+`vision_agent_tool`); supervisor gọi công cụ, nhận câu trả lời rồi tổng hợp, quyền điều khiển
+không chuyển sang agent con. Số lần gọi agent con trong một lượt bị giới hạn bởi `CallBudget`
+(`SUPERVISOR_MAX_CALLS_PER_AGENT`, `SUPERVISOR_MAX_TOTAL_CALLS`). Model của từng vai trò do
+model pool chọn (xem `docs/BANG_DANH_GIA_MODEL.md`).
 
 > **Trước khi viết dòng code đầu tiên, đọc [`QUY_TAC_THIET_KE.md`](QUY_TAC_THIET_KE.md).**
 > Đó là hợp đồng chung của nhóm để 3 nhánh gộp lại được vào cuối tháng 8.

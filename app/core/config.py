@@ -50,11 +50,20 @@ def _env(key: str, default: str = "") -> str:
     return os.getenv(key, default).strip()
 
 
+def _canh_bao_sai_so(key: str, raw: str, default) -> None:
+    import logging
+
+    logging.getLogger(__name__).warning(
+        "Bien moi truong %s=%r khong phai so hop le, dung gia tri mac dinh %r.", key, raw, default
+    )
+
+
 def _env_int(key: str, default: int) -> int:
     raw = _env(key)
     try:
         return int(raw) if raw else default
     except ValueError:
+        _canh_bao_sai_so(key, raw, default)
         return default
 
 
@@ -70,6 +79,7 @@ def _env_float(key: str, default: float) -> float:
     try:
         return float(raw) if raw else default
     except ValueError:
+        _canh_bao_sai_so(key, raw, default)
         return default
 
 
@@ -218,6 +228,9 @@ class Settings:
     # OpenAlex bắt buộc key từ 02/2026 (miễn phí). Thiếu key -> bỏ qua nguồn này.
     openalex_api_key: str = field(default_factory=lambda: _env("OPENALEX_API_KEY"))
     # Không có key vẫn chạy nhưng hay dính 429.
+    # CORS: danh sách origin cách nhau bởi dấu phẩy. Mặc định "*" cho máy dev; khi triển khai
+    # đặt đúng tên miền, vd https://visual-agentic-ai.onrender.com
+    cors_origins: str = field(default_factory=lambda: _env("CORS_ORIGINS", "*"))
     # Model pool: tắt (false) thì mỗi vai trò chỉ dùng model đứng đầu, không tự chuyển.
     model_fallback: bool = field(default_factory=lambda: _env_bool("MODEL_FALLBACK", True))
     # Đường dẫn danh mục model khác (mặc định app/core/model_catalog.json).

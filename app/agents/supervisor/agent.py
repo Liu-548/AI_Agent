@@ -75,8 +75,6 @@ def build_supervisor(
     agents: Optional[List] = None,   # Hỗ trợ alias cho các test contract cũ
     tools: Optional[List] = None,
     prompt: Optional[str] = None,
-    sub_agent_model=None,           # Giữ tham số cho mock model trong pytest
-    output_mode: str = "full_history",
 ):
     """Trả về CompiledStateGraph của Supervisor chạy theo mô hình Tool-calling (ReAct)."""
     if model is None:

@@ -13,6 +13,9 @@ này làm bằng chứng, nên mọi mã (DOI, PMID...) trong nhãn đều nằm
 from __future__ import annotations
 
 import re
+import time
+from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import TimeoutError as _HetGio
 from typing import Dict, List, Optional, Tuple
 
 from app.agents.research_agent.profiles import SearchProfile
@@ -125,6 +128,23 @@ def _tim_nguon(
 # --------------------------------------------------------------------------- #
 # Factory
 # --------------------------------------------------------------------------- #
+# Trần thời gian. Test thật 28/11/2026: không kết nối được arXiv thì một lượt paper_search treo
+# hơn 4 phút vì phải chờ hết thời gian kết nối của từng lần thử. Nguồn chạy quá trần bị bỏ
+# qua (ghi mã SOURCE_TIMEOUT), các nguồn khác vẫn trả kết quả bình thường.
+TRAN_GIAY_MOT_NGUON = 20.0
+TRAN_GIAY_MOT_LUOT = 45.0
+_POOL_NGUON = ThreadPoolExecutor(max_workers=4, thread_name_prefix="paper-src")
+
+
+def _tim_nguon_co_tran(ten: str, ham, q: str, limit: int, con_lai: float):
+    """_tim_nguon nhưng không chờ quá `con_lai` giây (luồng treo cứ để nó chạy nốt ở nền)."""
+    tuong_lai = _POOL_NGUON.submit(_tim_nguon, ten, ham, q, limit)
+    try:
+        return tuong_lai.result(timeout=max(0.1, min(TRAN_GIAY_MOT_NGUON, con_lai)))
+    except _HetGio:
+        return [], f"{ten.upper()}_TIMEOUT"
+
+
 def make_paper_tools(budget: SearchBudget, profile: SearchProfile) -> list:
     """Dựng ba tool dùng chung một sổ lượt tìm kiếm (budget) và một profile."""
     from langchain_core.tools import StructuredTool
@@ -142,8 +162,13 @@ def make_paper_tools(budget: SearchBudget, profile: SearchProfile) -> list:
 
         gop: List[PaperRecord] = []
         loi: Dict[str, str] = {}
+        bat_dau = time.monotonic()
         for ten in profile.paper_sources:  # TUẦN TỰ, không song song
-            ket_qua, ma_loi = _tim_nguon(ten, NGUON_PAPER[ten], q, profile.per_source_limit)
+            con_lai = TRAN_GIAY_MOT_LUOT - (time.monotonic() - bat_dau)
+            if con_lai <= 0:
+                loi[ten] = f"{ten.upper()}_SKIPPED_TIMEOUT"
+                continue
+            ket_qua, ma_loi = _tim_nguon_co_tran(ten, NGUON_PAPER[ten], q, profile.per_source_limit, con_lai)
             if ma_loi:
                 loi[ten] = ma_loi
             gop += ket_qua

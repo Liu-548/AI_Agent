@@ -20,7 +20,8 @@ BIEN = (
     "LLM_API_KEY", "GEMINI_API_KEY", "GOOGLE_API_KEY", "GROQ_API_KEY", "OPENAI_API_KEY",
     "LLM_PROVIDER", "LLM_BASE_URL", "OPENAI_BASE_URL", "VISION_DETAIL",
     "MODEL_SUPERVISOR", "MODEL_RESEARCH", "MODEL_VISION", "MODEL_DESCRIBE", "MODEL_UTILITY",
-    "RESEARCH_REASONING_EFFORT",
+    "RESEARCH_REASONING_EFFORT", "OPENROUTER_API_KEY", "MISTRAL_API_KEY", "MODEL_FALLBACK",
+    "MODEL_RESEARCH_TOPIC", "MODEL_CATALOG",
 )
 
 
@@ -35,6 +36,13 @@ def _reload(monkeypatch, **env):
     importlib.reload(cfg)
     importlib.reload(llm_mod)
     return cfg.settings, llm_mod
+
+
+def _chinh(llm):
+    """get_llm() có thể trả model pool (nhiều ứng viên) -> lấy client thật đứng đầu."""
+    from app.core.model_pool import model_chinh
+
+    return model_chinh(llm)
 
 
 # --------------------------- tách provider:model --------------------------- #
@@ -76,14 +84,14 @@ def test_cau_hinh_lai_dung_hai_client_khac_nhau(monkeypatch):
         MODEL_RESEARCH="groq:openai/gpt-oss-120b",
         MODEL_DESCRIBE="google:gemini-3.5-flash-lite",
     )
-    assert type(llm_mod.get_llm("research")).__name__ == "ChatOpenAI"
-    assert type(llm_mod.get_llm("describe")).__name__ == "ChatGoogleGenerativeAI"
+    assert type(_chinh(llm_mod.get_llm("research"))).__name__ == "ChatOpenAI"
+    assert type(_chinh(llm_mod.get_llm("describe"))).__name__ == "ChatGoogleGenerativeAI"
 
 
 def test_groq_dung_dung_base_url(monkeypatch):
     settings, llm_mod = _reload(monkeypatch, GROQ_API_KEY=KEY_GROQ, MODEL_RESEARCH="groq:x")
     assert "api.groq.com" in settings.base_url_for("groq")
-    assert "api.groq.com" in str(llm_mod.get_llm("research").openai_api_base)
+    assert "api.groq.com" in str(_chinh(llm_mod.get_llm("research")).openai_api_base)
 
 
 def test_van_chay_duoc_openai_that(monkeypatch):
@@ -93,7 +101,7 @@ def test_van_chay_duoc_openai_that(monkeypatch):
         MODEL_RESEARCH="openai:gpt-4o-mini",
         LLM_BASE_URL="https://api.openai.com/v1",
     )
-    assert type(llm_mod.get_llm("research")).__name__ == "ChatOpenAI"
+    assert type(_chinh(llm_mod.get_llm("research"))).__name__ == "ChatOpenAI"
 
 
 # --------------------------- lỗi cấu hình ---------------------------------- #
@@ -114,15 +122,15 @@ def test_key_AQ_cong_endpoint_tuong_thich_openai_bi_chan_som(monkeypatch):
 def test_role_khong_hop_le_bao_loi(monkeypatch):
     _, llm_mod = _reload(monkeypatch, GROQ_API_KEY=KEY_GROQ)
     with pytest.raises(ValueError, match="role"):
-        llm_mod.get_llm("agent")
+        _chinh(llm_mod.get_llm("agent"))
 
 
 def test_provider_khong_hop_le_bao_loi(monkeypatch):
     _, llm_mod = _reload(
-        monkeypatch, LLM_PROVIDER="mistral", LLM_API_KEY=KEY_GROQ, MODEL_RESEARCH="abc"
+        monkeypatch, LLM_PROVIDER="khong-co-that", LLM_API_KEY=KEY_GROQ, MODEL_RESEARCH="abc"
     )
     with pytest.raises(ValueError, match="cung c"):
-        llm_mod.get_llm("research")
+        _chinh(llm_mod.get_llm("research"))
 
 
 # --------------------------- reasoning_effort (gpt-oss / Groq) ------------- #
@@ -134,7 +142,7 @@ def test_research_gpt_oss_duoc_dat_reasoning_effort_thap(monkeypatch):
     _, llm_mod = _reload(
         monkeypatch, GROQ_API_KEY=KEY_GROQ, MODEL_RESEARCH="groq:openai/gpt-oss-120b"
     )
-    assert llm_mod.get_llm("research").reasoning_effort == "low"
+    assert _chinh(llm_mod.get_llm("research")).reasoning_effort == "low"
 
 
 def test_reasoning_effort_khong_ap_dung_cho_model_khong_phai_gpt_oss(monkeypatch):
@@ -144,7 +152,7 @@ def test_reasoning_effort_khong_ap_dung_cho_model_khong_phai_gpt_oss(monkeypatch
     _, llm_mod = _reload(
         monkeypatch, GROQ_API_KEY=KEY_GROQ, MODEL_RESEARCH="groq:llama-3.3-70b-versatile"
     )
-    assert llm_mod.get_llm("research").reasoning_effort is None
+    assert _chinh(llm_mod.get_llm("research")).reasoning_effort is None
 
 
 def test_reasoning_effort_chi_ap_dung_cho_vai_tro_research(monkeypatch):
@@ -155,7 +163,7 @@ def test_reasoning_effort_chi_ap_dung_cho_vai_tro_research(monkeypatch):
     _, llm_mod = _reload(
         monkeypatch, GROQ_API_KEY=KEY_GROQ, MODEL_SUPERVISOR="groq:openai/gpt-oss-120b"
     )
-    assert llm_mod.get_llm("supervisor").reasoning_effort is None
+    assert _chinh(llm_mod.get_llm("supervisor")).reasoning_effort is None
 
 
 def test_co_the_tat_reasoning_effort_qua_env(monkeypatch):
@@ -165,7 +173,7 @@ def test_co_the_tat_reasoning_effort_qua_env(monkeypatch):
         MODEL_RESEARCH="groq:openai/gpt-oss-120b",
         RESEARCH_REASONING_EFFORT="",
     )
-    assert llm_mod.get_llm("research").reasoning_effort is None
+    assert _chinh(llm_mod.get_llm("research")).reasoning_effort is None
 
 
 def test_mo_ta_cau_hinh_khong_lo_key(monkeypatch):

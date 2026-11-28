@@ -104,7 +104,10 @@ _AGENT_MODEL_ROLES = {
 
 
 def _model_spec_for_agent(agent: str) -> str:
-    return getattr(settings, f"model_{_AGENT_MODEL_ROLES[agent]}")
+    # Model đứng đầu danh sách của vai trò (xem app/core/model_pool.py).
+    from app.core.llm import model_dang_chon
+
+    return model_dang_chon(_AGENT_MODEL_ROLES[agent])
 
 
 def _get_vision_graph():
@@ -1540,6 +1543,22 @@ def agent_options():
             {"agent": ten, "model": _model_spec_for_agent(ten)} for ten in _AGENT_MODEL_ROLES
         ]
     }
+
+
+@app.get("/api/models")
+def models_pool():
+    """Model pool: thu tu model se thu cho tung vai tro + model dang bi tam cat (het token/qua tai)."""
+    from app.core.config import VAI_TRO_MODEL
+    from app.core.llm import danh_sach_model
+    from app.core.model_pool import trang_thai_nghi
+
+    vai_tro = {}
+    for ten in VAI_TRO_MODEL:
+        try:
+            vai_tro[ten] = danh_sach_model(ten)
+        except Exception as exc:  # noqa: BLE001 - chi de hien thi
+            vai_tro[ten] = {"error": str(exc)[:200]}
+    return {"tu_chuyen": settings.model_fallback, "vai_tro": vai_tro, "dang_nghi": trang_thai_nghi()}
 
 
 # --------------------------------------------------------------------------- #

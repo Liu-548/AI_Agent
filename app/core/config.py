@@ -79,13 +79,20 @@ def _env_float(key: str, default: float) -> float:
 PROVIDER_GOOGLE = "google"   # SDK native của Google (langchain-google-genai)
 PROVIDER_GROQ = "groq"       # giao thức OpenAI, endpoint của Groq
 PROVIDER_OPENAI = "openai"   # giao thức OpenAI (OpenAI thật, Ollama, ...)
-PROVIDERS = (PROVIDER_GOOGLE, PROVIDER_GROQ, PROVIDER_OPENAI)
+PROVIDER_OPENROUTER = "openrouter"   # giao thức OpenAI, nhiều model ":free" qua một key
+PROVIDER_MISTRAL = "mistral"         # giao thức OpenAI, gói Experiment miễn phí
+PROVIDERS = (PROVIDER_GOOGLE, PROVIDER_GROQ, PROVIDER_OPENAI, PROVIDER_OPENROUTER, PROVIDER_MISTRAL)
+
+# Sáu vai trò của get_llm(); mỗi vai trò có biến MODEL_<VAI_TRÒ> (tuỳ chọn, để ghim model).
+VAI_TRO_MODEL = ("supervisor", "research", "research_topic", "vision", "describe", "utility")
 
 # Giá trị hợp lệ của RESEARCH_ARCH / RESEARCH_MODE.
 RESEARCH_ARCHS = ("single", "topics")
 RESEARCH_MODES = ("eco", "standard", "full")
 
 GROQ_BASE_URL = "https://api.groq.com/openai/v1"
+OPENROUTER_BASE_URL = "https://openrouter.ai/api/v1"
+MISTRAL_BASE_URL = "https://api.mistral.ai/v1"
 GEMINI_OPENAI_COMPAT_URL = "https://generativelanguage.googleapis.com/v1beta/openai/"
 
 # Key Gemini đời mới (từ 06/2026) bắt đầu bằng "AQ." thay cho "AIza".
@@ -97,11 +104,15 @@ _TRANG_LAY_KEY = {
     PROVIDER_GOOGLE: "https://aistudio.google.com/apikey",
     PROVIDER_GROQ: "https://console.groq.com/keys",
     PROVIDER_OPENAI: "https://platform.openai.com/api-keys",
+    PROVIDER_OPENROUTER: "https://openrouter.ai/keys",
+    PROVIDER_MISTRAL: "https://console.mistral.ai/api-keys",
 }
 _TEN_BIEN_KEY = {
     PROVIDER_GOOGLE: "GEMINI_API_KEY",
     PROVIDER_GROQ: "GROQ_API_KEY",
     PROVIDER_OPENAI: "OPENAI_API_KEY",
+    PROVIDER_OPENROUTER: "OPENROUTER_API_KEY",
+    PROVIDER_MISTRAL: "MISTRAL_API_KEY",
 }
 
 
@@ -118,6 +129,8 @@ class Settings:
     )
     groq_api_key: str = field(default_factory=lambda: _env("GROQ_API_KEY"))
     openai_api_key: str = field(default_factory=lambda: _env("OPENAI_API_KEY"))
+    openrouter_api_key: str = field(default_factory=lambda: _env("OPENROUTER_API_KEY"))
+    mistral_api_key: str = field(default_factory=lambda: _env("MISTRAL_API_KEY"))
 
     # Chỉ dùng cho provider "openai" (Ollama, OpenAI thật, endpoint lạ).
     llm_base_url: str = field(
@@ -126,9 +139,13 @@ class Settings:
 
     # --- Model theo vai trò, cú pháp "provider:model" ---
     #
-    # NĂM vai trò trỏ tới NĂM model khác nhau là quyết định có chủ đích: hạn mức
-    # miễn phí tính riêng theo từng model, dồn hai vai trò vào một model là tự
-    # cắt đôi số lượt chạy mỗi ngày.
+    # Từ 11/2026 model của mỗi vai trò do MODEL POOL chọn (app/core/model_pool.py +
+    # model_catalog.json): xếp các model có key theo bảng đánh giá, hết token thì tự
+    # nhảy model kế tiếp. MODEL_<VAI_TRÒ> bên dưới là tuỳ chọn: đặt thì model đó được
+    # GHIM lên đầu danh sách; để trống thì theo bảng hoàn toàn.
+    #
+    # (Ghi chú cũ, vẫn đúng) hạn mức miễn phí tính riêng theo từng model, nên ghim
+    # các vai trò vào các model khác nhau thì tổng số lượt chạy mỗi ngày lớn hơn.
     #
     # Bố trí lai: đường TEXT (supervisor + research) chạy Groq vì hạn mức lớn
     # (~1.000 req/ngày/model); đường ẢNH chạy Gemini vì Groq không có model đa
@@ -140,23 +157,22 @@ class Settings:
     # đổi model, chạy `python -m app.main --models` để lấy danh sách THẬT thay vì
     # tin tài liệu.
     model_supervisor: str = field(
-        default_factory=lambda: _env("MODEL_SUPERVISOR", "groq:openai/gpt-oss-120b")
+        default_factory=lambda: _env("MODEL_SUPERVISOR")
     )
     model_research: str = field(
-        default_factory=lambda: _env("MODEL_RESEARCH", "groq:openai/gpt-oss-20b")
+        default_factory=lambda: _env("MODEL_RESEARCH")
     )
     model_vision: str = field(
-        default_factory=lambda: _env("MODEL_VISION", "google:gemini-3.5-flash")
+        default_factory=lambda: _env("MODEL_VISION")
     )
     model_describe: str = field(
-        default_factory=lambda: _env("MODEL_DESCRIBE", "google:gemini-3.5-flash-lite")
+        default_factory=lambda: _env("MODEL_DESCRIBE")
     )
     model_utility: str = field(
-        default_factory=lambda: _env("MODEL_UTILITY", "google:gemini-3.1-flash-lite")
+        default_factory=lambda: _env("MODEL_UTILITY")
     )
-    # Vai trò thứ SÁU: các agent chủ đề (scholar_agent, explainer_agent) nằm bên
-    # trong research lead. Tách sổ hạn mức khỏi "research" để lead và agent chủ đề
-    # không ăn chung một model. Để TRỐNG được khi RESEARCH_ARCH=single (không dùng).
+    # Vai trò thứ SÁU: 10 agent chủ đề bên trong research lead + bước write của tìm
+    # kiếm chuyên sâu. Để trống -> model pool chọn theo loại việc "tong_hop".
     model_research_topic: str = field(default_factory=lambda: _env("MODEL_RESEARCH_TOPIC"))
     temperature: float = 0.0
 
@@ -202,6 +218,12 @@ class Settings:
     # OpenAlex bắt buộc key từ 02/2026 (miễn phí). Thiếu key -> bỏ qua nguồn này.
     openalex_api_key: str = field(default_factory=lambda: _env("OPENALEX_API_KEY"))
     # Không có key vẫn chạy nhưng hay dính 429.
+    # Model pool: tắt (false) thì mỗi vai trò chỉ dùng model đứng đầu, không tự chuyển.
+    model_fallback: bool = field(default_factory=lambda: _env_bool("MODEL_FALLBACK", True))
+    # Đường dẫn danh mục model khác (mặc định app/core/model_catalog.json).
+    model_catalog: str = field(default_factory=lambda: _env("MODEL_CATALOG"))
+    # Giây chờ tối đa một lượt gọi model trước khi coi là treo và chuyển model khác.
+    llm_timeout: float = field(default_factory=lambda: _env_float("LLM_TIMEOUT", 60.0))
     semantic_scholar_api_key: str = field(
         default_factory=lambda: _env("SEMANTIC_SCHOLAR_API_KEY")
     )
@@ -352,6 +374,8 @@ class Settings:
             PROVIDER_GOOGLE: self.google_api_key,
             PROVIDER_GROQ: self.groq_api_key,
             PROVIDER_OPENAI: self.openai_api_key,
+            PROVIDER_OPENROUTER: self.openrouter_api_key,
+            PROVIDER_MISTRAL: self.mistral_api_key,
         }.get(provider, "")
         key = rieng or (self.llm_api_key if provider == self.llm_provider else "")
 
@@ -379,9 +403,24 @@ class Settings:
             )
         return key
 
+    def model_ghim(self, vai_tro: str) -> str:
+        """MODEL_<VAI_TRÒ> trong .env ('' nếu để trống)."""
+        return getattr(self, f"model_{vai_tro}", "") or ""
+
+    def co_key(self, provider: str) -> bool:
+        """Có key dùng được cho nhà cung cấp này không (không raise)."""
+        try:
+            return bool(self.api_key_for(provider))
+        except RuntimeError:
+            return False
+
     def base_url_for(self, provider: str) -> str:
         if provider == PROVIDER_GROQ:
             return GROQ_BASE_URL
+        if provider == PROVIDER_OPENROUTER:
+            return OPENROUTER_BASE_URL
+        if provider == PROVIDER_MISTRAL:
+            return MISTRAL_BASE_URL
         if provider == PROVIDER_OPENAI:
             return self.llm_base_url
         return ""
@@ -402,6 +441,8 @@ class Settings:
             return f"Gemini Auth key (AQ.), {len(k)} ký tự"
         if k.startswith(GEMINI_LEGACY_KEY_PREFIX):
             return f"Gemini Standard key (AIza) — hết hạn 09/2026, {len(k)} ký tự"
+        if k.startswith("sk-or-"):
+            return f"OpenRouter key (sk-or-), {len(k)} ký tự"
         if k.startswith("gsk_"):
             return f"Groq key (gsk_), {len(k)} ký tự"
         if k.startswith("sk-"):
@@ -440,23 +481,31 @@ class Settings:
     def mo_ta_cau_hinh(self) -> str:
         """Bảng tóm tắt vai trò -> provider/model, dùng cho `--config`."""
         dong = []
-        for vai_tro, spec in (
-            ("supervisor", self.model_supervisor),
-            ("research", self.model_research),
-            ("vision", self.model_vision),
-            ("describe", self.model_describe),
-            ("utility", self.model_utility),
-            ("research_topic", self.model_research_topic),
-        ):
-            provider, model = self.split_model(spec)
-            dong.append(f"  {vai_tro:<14} {provider:<7} {model or '(chưa đặt)'}")
-        providers = sorted({self.split_model(s)[0] for s in (
-            self.model_supervisor, self.model_research, self.model_vision,
-            self.model_describe, self.model_utility,
-            self.model_research_topic or self.model_research,
-        )})
+        try:
+            from app.core.model_pool import ung_vien_cho
+        except Exception:  # noqa: BLE001 - mô tả cấu hình không được phép làm sập --config
+            ung_vien_cho = None
+        dung_toi = set()
+        for vai_tro in VAI_TRO_MODEL:
+            ghim = self.model_ghim(vai_tro)
+            try:
+                ds = ung_vien_cho(vai_tro, ghim) if ung_vien_cho else []
+            except Exception as exc:  # noqa: BLE001
+                ds, loi = [], f"lỗi danh mục: {exc}"
+            else:
+                loi = ""
+            if not self.model_fallback:
+                ds = ds[:1]
+            dung_toi.update(self.split_model(m)[0] for m in ds)
+            dau = ds[0] if ds else (loi or "(không có model nào có key)")
+            p_g, m_g = self.split_model(ghim)
+            nhan = " [ghim]" if ghim and ds and ds[0] == f"{p_g}:{m_g}" else ""
+            dong.append(f"  {vai_tro:<14} {dau}{nhan}")
+            if len(ds) > 1:
+                dong.append(f"  {'':<14} dự phòng: {', '.join(ds[1:4])}" + (f" (+{len(ds) - 4})" if len(ds) > 4 else ""))
+        dong.append(f"  {'':<14} tự chuyển model khi hết token: {'BẬT' if self.model_fallback else 'TẮT'}")
         dong.append("")
-        for p in providers:
+        for p in sorted(dung_toi | {self.llm_provider}):
             dong.append(f"  key[{p}]: {self.key_kind(p)}")
 
         import sys

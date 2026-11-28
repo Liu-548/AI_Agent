@@ -342,3 +342,29 @@ def test_tu_choi_agent_hoac_model_khong_hop_le(monkeypatch, tmp_path, data):
     r = client.post("/api/ask", data=data)
 
     assert r.status_code == 422
+
+
+# ---- Supervisor làm rơi mục NGUỒN (gặp khi test câu hỏi thật 28/11/2026) ---- #
+def test_bu_danh_sach_nguon_khi_supervisor_lam_roi():
+    from langchain_core.messages import AIMessage, ToolMessage
+
+    from app.api import bu_danh_sach_nguon
+
+    tool = ToolMessage(
+        content="TÓM TẮT\n- Ý một [news: gn-aaaa1111].\n\nNGUỒN\n[1] news: gn-aaaa1111\n[2] news: gn-bbbb2222",
+        tool_call_id="t1", name="research_agent_tool",
+    )
+    result = {"messages": [tool, AIMessage(content="x")]}
+    tra_loi = "- Ý một [1].\n- Ý hai [2]."
+    moi = bu_danh_sach_nguon(tra_loi, result)
+    assert moi.startswith(tra_loi) and "NGUỒN\n[1] news: gn-aaaa1111" in moi
+    # Đã có mục NGUỒN, hoặc không trích dẫn gì -> giữ nguyên.
+    assert bu_danh_sach_nguon(tra_loi + "\n\nNGUỒN\n[1] x", result).count("NGUỒN") == 1
+    assert bu_danh_sach_nguon("Xin chào!", result) == "Xin chào!"
+
+
+def test_ma_tin_viet_bang_gach_noi_unicode_duoc_doi_ve_ascii():
+    from app.api import chuan_trich_dan
+
+    assert chuan_trich_dan("[1] news: gn‑e770246a") == "[1] news: gn-e770246a"
+    assert chuan_trich_dan("theo 【2】") == "theo [2]"

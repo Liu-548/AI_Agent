@@ -1,13 +1,13 @@
 # Model pool và bảng đánh giá model
 
-> Cập nhật 28/11/2026, nhánh `fix/uu-tien-model`. Mã nguồn: `app/core/model_pool.py`, `app/core/model_catalog.json`, `app/core/llm.py`, `eval/models/run_eval.py`.
+> Cập nhật 28/11/2026 (sau đợt chạy câu hỏi thật). Mã nguồn: `app/core/model_pool.py`, `app/core/model_catalog.json`, `app/core/llm.py`, `eval/models/run_eval.py`.
 
 ## 1. Yêu cầu (đã làm rõ)
 
 1. **Gom mọi model dùng được vào một danh mục.** Danh mục ghi nhà cung cấp, tên model, có gọi tool không, có đọc ảnh không, độ dài ngữ cảnh, hạn mức miễn phí. Model của nhà cung cấp chưa có API key tự bị loại, nên thêm key mới (OpenRouter, Mistral) là có thêm model mà không phải sửa code.
 2. **Bảng đánh giá:** mỗi model có điểm 0–10 cho từng loại việc. Mỗi vai trò của hệ thống làm một loại việc. Điểm là mức phù hợp tổng thể: chất lượng, tốc độ và hạn mức miễn phí có hợp với kiểu gọi của việc đó không.
 3. **Ưu tiên theo việc:** danh sách model của một vai trò = các model đủ năng lực bắt buộc (vd việc ảnh chỉ lấy model đọc được ảnh), xếp theo điểm của đúng loại việc đó từ cao xuống thấp. Biến `MODEL_<VAI_TRÒ>` trong `.env`, nếu đặt, được **ghim lên đầu**; để trống thì theo bảng hoàn toàn.
-4. **Hết token thì tự chuyển:** model đang dùng trả lỗi hết hạn mức (429, `RESOURCE_EXHAUSTED`), quá tải (503), quá thời gian, model bị gỡ (404) hay từ chối yêu cầu (400, 413) thì hệ thống tự gọi model kế tiếp trong danh sách, ngay trong cùng lượt, người dùng không thấy lỗi. Model vừa lỗi bị **tạm cất** một thời gian (đọc từ thông báo lỗi, vd Groq "try again in 7m12s"); sổ tạm cất dùng chung cho mọi vai trò.
+4. **Hết token thì tự chuyển:** nếu nhà cung cấp chỉ bắt chờ vài giây (trần token/phút của Groq, ≤ 8 giây) thì chờ rồi gọi lại chính model đó, không đốt lượt của model sau. Còn lại, model đang dùng trả lỗi hết hạn mức (429, `RESOURCE_EXHAUSTED`), quá tải (503), quá thời gian, model bị gỡ (404) hay từ chối yêu cầu (400, 413) thì hệ thống tự gọi model kế tiếp trong danh sách, ngay trong cùng lượt, người dùng không thấy lỗi. Model vừa lỗi bị **tạm cất** một thời gian (đọc từ thông báo lỗi, vd Groq "try again in 7m12s"); sổ tạm cất dùng chung cho mọi vai trò.
 
 ## 2. Vai trò → loại việc
 
@@ -30,7 +30,7 @@ Chấm tay ngày 28/11/2026 dựa trên: gọi thử từng model bằng key c�
 | `groq:qwen/qwen3.8-27b` | có | 8 | 8 | 8 | 6 | 6 | 4 | 30 RPM · 1K RPD · 8K TPM · 200K TPD | 28/11/2026: gọi tool OK, đọc ảnh OK |
 | `groq:openai/gpt-oss-20b` | không | 7 | 7 | 6 | – | – | – | 30 RPM · 1K RPD · 8K TPM · 200K TPD | 28/11/2026: gọi tool OK, 0.5s |
 | `google:gemini-3.6-flash` | có | 6 | 7 | 8 | 9 | 8 | 3 | free tier, RPD thấp (xem AI Studio) | 28/11/2026: gọi tool OK, ~15s |
-| `google:gemini-3.8-flash` | có | 5 | 6 | 8 | 9 | 9 | 2 | free tier, RPD thấp | 28/11/2026: quá 40s không trả lời (đang quá tải hoặc suy nghĩ lâu) |
+| `google:gemini-3.8-flash` | có | 3 | 4 | 5 | 6 | 6 | 2 | free tier, RPD thấp | 28/11/2026: nhiều lần trả 504 DEADLINE_EXCEEDED sau ~59 s khi chạy câu hỏi thật |
 | `google:gemini-3.5-flash` | có | 5 | 6 | 7 | 8 | 8 | 3 | free tier, RPD thấp | 28/11/2026: gọi tool OK, ~18s |
 | `google:gemini-3.5-flash-lite` | có | 6 | 6 | 6 | 7 | 7 | 9 | free tier, RPD cao hơn Flash | 28/11/2026: gọi tool OK, 1.3s |
 | `google:gemini-3.1-flash-lite` | có | 5 | 5 | 5 | 6 | 6 | 8 | free tier, RPD cao | 28/11/2026: gọi tool OK, 1.0s |
@@ -51,6 +51,7 @@ Vài lý do chính:
 - **Thị giác / đọc ảnh** chỉ lấy model đọc được ảnh. Gemini Flash dẫn đầu; `qwen3.8-27b` trên Groq cũng đọc được ảnh (đã thử) nên là phao khi hết lượt Gemini.
 - **Tiện ích** gọi rất nhiều lần, có cả ảnh (hồ sơ ảnh) nên ưu tiên Flash-Lite: nhanh, nhiều lượt/ngày.
 - Các model OpenRouter và Mistral **chưa kiểm chứng** vì chưa có key; điểm để thấp hơn model đã thử.
+- `gemini-3.8-flash` bị hạ điểm sau đợt chạy câu hỏi thật 28/11: nhiều lần trả 504 sau gần 1 phút.
 - Không đưa vào: `gemini-2.5-*` (Google báo không còn cho người dùng mới), `gemini-3.7-flash` / `gemini-4-*` / `gemini-3.1-pro-preview` (không thuộc gói miễn phí), `allam-2-7b` (không gọi tool được).
 
 ## 4. Chấm lại bằng số liệu thật

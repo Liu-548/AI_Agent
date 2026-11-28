@@ -119,10 +119,12 @@ def build_research_lead(model=None, tools: Optional[List] = None, prompt: Option
     if prompt is None:
         prompt = render_lead_prompt(TOPIC_SPECS, profile)
 
+    from app.core.ngay_hien_tai import kem_ngay
+
     return create_react_agent(
         model=model,
         tools=tools,
-        prompt=prompt,
+        prompt=kem_ngay(prompt),
         name=AGENT_NAME,  # "research_agent" (IF-02): supervisor không thấy khác biệt
         post_model_hook=grounding_hook,
     )

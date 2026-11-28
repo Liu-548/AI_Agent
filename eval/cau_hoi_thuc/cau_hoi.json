@@ -1,0 +1,18 @@
+[
+ {"id": "Q1-eco",  "muc": "nhẹ",      "q": "Tình hình công ty Nvidia sau khi CEO nhận lại chức như thế nào?", "mode": "eco"},
+ {"id": "Q1-std",  "muc": "cơ bản",   "q": "Tình hình công ty Nvidia sau khi CEO nhận lại chức như thế nào?", "mode": "standard"},
+ {"id": "Q1-full", "muc": "cao",      "q": "Tình hình công ty Nvidia sau khi CEO nhận lại chức như thế nào?", "mode": "full"},
+ {"id": "Q1-deep", "muc": "chuyên sâu","q": "Tình hình công ty Nvidia sau khi CEO nhận lại chức như thế nào?", "mode": "standard", "endpoint": "/api/deep_research"},
+ {"id": "Q2-eco",  "muc": "nhẹ",      "q": "Tốc độ phát triển AI hiện nay ra sao? Có số liệu gì mới nhất không?", "mode": "eco"},
+ {"id": "Q2-std",  "muc": "cơ bản",   "q": "Tốc độ phát triển AI hiện nay ra sao? Có số liệu gì mới nhất không?", "mode": "standard"},
+ {"id": "Q2-full", "muc": "cao",      "q": "Tốc độ phát triển AI hiện nay ra sao? Có số liệu gì mới nhất không?", "mode": "full"},
+ {"id": "Q3-eco",  "muc": "nhẹ",      "q": "Nhân viên Anthropic đã nhận xét gì về AI gần đây?", "mode": "eco"},
+ {"id": "Q3-std",  "muc": "cơ bản",   "q": "Nhân viên Anthropic đã nhận xét gì về AI gần đây?", "mode": "standard"},
+ {"id": "Q3-full", "muc": "cao",      "q": "Nhân viên Anthropic đã nhận xét gì về AI gần đây?", "mode": "full"},
+ {"id": "Q3-deep", "muc": "chuyên sâu","q": "Nhân viên Anthropic đã nhận xét gì về AI gần đây?", "mode": "standard", "endpoint": "/api/deep_research"},
+ {"id": "Q4-eco",  "muc": "nhẹ",      "q": "Tìm các bài báo khoa học về rotary positional encoding và tóm tắt điểm chính.", "mode": "eco"},
+ {"id": "Q4-std",  "muc": "cơ bản",   "q": "Tìm các bài báo khoa học về rotary positional encoding và tóm tắt điểm chính.", "mode": "standard"},
+ {"id": "Q4-full", "muc": "cao",      "q": "Tìm các bài báo khoa học về rotary positional encoding và tóm tắt điểm chính.", "mode": "full"},
+ {"id": "Q4-deep", "muc": "chuyên sâu","q": "Tìm các bài báo khoa học về rotary positional encoding và tóm tắt điểm chính.", "mode": "standard", "endpoint": "/api/deep_research"},
+ {"id": "Q5-std",  "muc": "cơ bản",   "q": "Con vật trong ảnh này là loài gì? Tìm tài liệu khoa học về loài đó.", "mode": "standard", "anh": "assets/cat.jpg"}
+]

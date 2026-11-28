@@ -224,8 +224,37 @@ def _final_answer(result: dict) -> str:
 
 
 def chuan_trich_dan(text: str) -> str:
-    """gpt-oss hay viet trich dan kieu 【1】 thay vi [1] -> UI khong noi duoc toi NGUON."""
-    return re.sub(r"【(\d{1,3})】", r"[\1]", text or "")
+    """gpt-oss hay viet trich dan kieu 【1】 thay vi [1] -> UI khong noi duoc toi NGUON.
+    No con hay viet ma tin "gn‑e770246a" bang gach noi KHONG phai ASCII (U+2011, gap khi test
+    cau hoi that 28/11/2026) -> link_map khong khop, UI khong mo duoc bai bao."""
+    text = re.sub(r"【(\d{1,3})】", r"[\1]", text or "")
+    return re.sub(r"\bgn[\u2010-\u2015\u2212]([0-9a-f]{8})\b", r"gn-\1", text)
+
+
+_SO_TRICH_RE = re.compile(r"\[(\d{1,3})\]")
+_DONG_NGUON_RE = re.compile(r"^\W*(NGUỒN|NGUON|Nguồn|SOURCES?)\b.*$", re.MULTILINE)
+
+
+def bu_danh_sach_nguon(answer: str, result: dict) -> str:
+    """Supervisor viết lại câu trả lời có [1] [2] nhưng làm RƠI mục NGUỒN -> người đọc không mở
+    được nguồn nào. Gặp thật khi test câu hỏi thực 28/11/2026 ("Nhân viên Anthropic đã nhận xét
+    gì về AI gần đây?", chế độ standard). Khi đó chép lại mục NGUỒN từ câu trả lời của
+    research_agent_tool gần nhất (code chép, không nhờ model chép lại)."""
+    if not answer or not _SO_TRICH_RE.search(answer) or _DONG_NGUON_RE.search(answer):
+        return answer
+    for ten, noi_dung, _artifact in reversed(_tool_messages(result)):
+        if ten != "research_agent_tool":
+            continue
+        m = None
+        for m in _DONG_NGUON_RE.finditer(noi_dung or ""):
+            pass
+        if m is None:
+            continue
+        muc = noi_dung[m.start():].strip()
+        so_trong_muc = set(_SO_TRICH_RE.findall(muc))
+        if so_trong_muc & set(_SO_TRICH_RE.findall(answer)):
+            return chuan_trich_dan(answer.rstrip() + "\n\n" + muc)
+    return answer
 
 
 def _collect_tool_outputs(result: dict) -> Dict[str, str]:
@@ -1392,6 +1421,7 @@ def ask_supervisor(
             agents_used, agent_answers = _extract_agent_trace(result)
         else:
             agents_used, agent_answers = [agent], {}
+        answer = bu_danh_sach_nguon(answer, result)
         if not answer.strip():
             # Van rong: khong bao gio de UI hien "(khong co noi dung tra ve)". Agent con
             # da tra loi thi UI van hien phan cua tung agent ben duoi cau bao nay.

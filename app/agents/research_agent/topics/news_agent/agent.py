@@ -8,6 +8,7 @@ from __future__ import annotations
 from typing import List, Optional
 
 from app.agents.research_agent.topics.news_agent.prompts import NEWS_AGENT_PROMPT
+from app.core.ngay_hien_tai import kem_ngay
 
 TOPIC_NAME = "news_agent"
 TOPIC_DESCRIPTION = (
@@ -34,5 +35,5 @@ def build_news_agent(model=None, tools: Optional[List] = None, prompt: Optional[
         profile = get_profile()
         tools = default_news_tools(SearchBudget(max_calls=profile.max_searches_per_topic), profile)
 
-    return create_react_agent(model=model, tools=tools, prompt=prompt or NEWS_AGENT_PROMPT, name=TOPIC_NAME)
+    return create_react_agent(model=model, tools=tools, prompt=kem_ngay(prompt or NEWS_AGENT_PROMPT), name=TOPIC_NAME)
 

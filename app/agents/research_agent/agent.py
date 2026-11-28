@@ -14,6 +14,7 @@ from __future__ import annotations
 from typing import List, Optional
 
 from app.agents.research_agent.prompts import RESEARCH_AGENT_PROMPT
+from app.core.ngay_hien_tai import kem_ngay
 
 # PHẢI trùng tên thư mục chứa file này (quy tắc CT-05).
 AGENT_NAME = "research_agent"
@@ -59,6 +60,6 @@ def _build_single_agent(model=None, tools: Optional[List] = None, prompt: Option
     return create_react_agent(
         model=model,
         tools=tools,
-        prompt=prompt or RESEARCH_AGENT_PROMPT,
+        prompt=kem_ngay(prompt or RESEARCH_AGENT_PROMPT),
         name=AGENT_NAME,
     )

@@ -68,7 +68,10 @@ def grounding_hook(state: dict) -> dict:
     thay thế chứ không nối thêm. Báo cáo ghi vào response_metadata["grounding"]
     (không ghi additional_kwargs, vì trường đó có thể bị gửi ngược cho provider).
     """
-    cuoi = state["messages"][-1]
+    messages = state.get("messages") if isinstance(state, dict) else getattr(state, "messages", None)
+    if not messages:
+        return {}
+    cuoi = messages[-1]
     if not isinstance(cuoi, AIMessage) or cuoi.tool_calls:
         return {}
     # gpt-oss hay viết 【1】 thay vì [1]: chuẩn hoá trước để grounding đếm đúng trích dẫn.
@@ -76,8 +79,13 @@ def grounding_hook(state: dict) -> dict:
     if not tra_loi.strip():
         return {}
 
-    bang_chung = bang_chung_cua_luot_hien_tai(state["messages"])
+    bang_chung = bang_chung_cua_luot_hien_tai(messages)
     sach, bao_cao = apply_grounding_policy(tra_loi, bang_chung or "")
+    if sach.strip().startswith(DONG_DAC_BIET):
+        # Test thật 28/11/2026 gặp một lượt lead trả "không đủ dữ liệu" dù agent chủ đề có kết quả.
+        # Ghi lại câu trả lời thô trước grounding để lần sau gặp lại thì biết model viết gì.
+        log.warning("research lead: cau tra loi bi thay bang dong 'khong du du lieu'; tho=%r; bao_cao=%s",
+                    tra_loi[:600], {k: bao_cao.get(k) for k in ("removed", "missing_source")})
 
     ghi_chu = []
     if not sach.strip().startswith(DONG_DAC_BIET):

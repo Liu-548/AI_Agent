@@ -43,3 +43,10 @@ services:
       # Bat luu anh da khoanh vung de web hien duoc khoi "Anh da khoanh vung".
       - key: DRAW_DETECTIONS
         value: "true"
+      # Research lead + 10 agent chu de. Khong dat thi mac dinh "single": web khong
+      # co agent chu de, khong co khung "Chi tiet tra cuu".
+      - key: RESEARCH_ARCH
+        value: topics
+      # Chi cho trang cua chinh app goi API. Doi neu ten dich vu tren Render khac.
+      - key: CORS_ORIGINS
+        value: https://visual-agentic-ai.onrender.com

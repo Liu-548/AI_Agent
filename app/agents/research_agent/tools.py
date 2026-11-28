@@ -20,6 +20,8 @@ from __future__ import annotations
 
 import re
 
+import threading
+
 from typing import List, Optional, Set, Tuple
 
 
@@ -82,6 +84,10 @@ class SearchBudget:
 
         self.da_goi: Set[Tuple[str, str]] = set()
 
+        # Một SearchBudget có thể được nhiều công cụ dùng song song (model gọi tool song song).
+
+        self._khoa = threading.Lock()
+
 
 
     def bat_dau_cau_hoi_moi(self) -> None:
@@ -102,9 +108,11 @@ class SearchBudget:
 
         """
 
-        self.tong_luot = 0
+        with self._khoa:
 
-        self.da_goi.clear()
+            self.tong_luot = 0
+
+            self.da_goi.clear()
 
 
 
@@ -119,6 +127,26 @@ class SearchBudget:
     def xin_luot(self, ten_tool: str, query: str) -> Optional[str]:
 
         """None = cho phép gọi. Chuỗi = thông điệp trả thẳng cho model, không gọi mạng."""
+
+        with self._khoa:
+
+            return self._xin_luot(ten_tool, query)
+
+
+
+    def __deepcopy__(self, memo):
+
+        moi = SearchBudget(self.max_calls)
+
+        moi.tong_luot = self.tong_luot
+
+        moi.da_goi = set(self.da_goi)
+
+        return moi
+
+
+
+    def _xin_luot(self, ten_tool: str, query: str) -> Optional[str]:
 
         khoa = (ten_tool, self._chuan_hoa(query))
 

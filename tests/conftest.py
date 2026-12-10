@@ -57,6 +57,13 @@ APP_ENV_VARS = (
     "IMAGE_PROFILE_LLM",
     "VISION_TOPICS",
     "VISION_DIRECT",
+    "MODEL_FALLBACK",
+    "MODEL_SUPERVISOR_FALLBACKS",
+    "MODEL_RESEARCH_FALLBACKS",
+    "MODEL_RESEARCH_TOPIC_FALLBACKS",
+    "MODEL_VISION_FALLBACKS",
+    "MODEL_DESCRIBE_FALLBACKS",
+    "MODEL_UTILITY_FALLBACKS",
 )
 
 
@@ -77,3 +84,6 @@ def _xoa_bien_moi_truong_cua_du_an() -> None:
 
 _vo_hieu_hoa_dotenv()
 _xoa_bien_moi_truong_cua_du_an()
+# Test cũ kiểm tra đúng client gốc (ChatOpenAI / ChatGoogleGenerativeAI) mà get_llm
+# trả về -> tắt lớp model dự phòng. Test của lớp dự phòng tự bật lại bằng monkeypatch.
+os.environ["MODEL_FALLBACK"] = "off"

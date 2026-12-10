@@ -158,6 +158,12 @@ class Settings:
     # trong research lead. Tách sổ hạn mức khỏi "research" để lead và agent chủ đề
     # không ăn chung một model. Để TRỐNG được khi RESEARCH_ARCH=single (không dùng).
     model_research_topic: str = field(default_factory=lambda: _env("MODEL_RESEARCH_TOPIC"))
+    # Model dự phòng khi model chính hết hạn mức (xem app/core/fallback.py):
+    #   auto (mặc định) -> tự mượn model của các vai trò cùng loại (chữ / ảnh)
+    #   off             -> tắt, lỗi hết lượt báo ra như cũ
+    #   "groq:a,google:b" -> danh sách dự phòng dùng chung cho mọi vai trò
+    # Riêng một vai trò: MODEL_<VAI_TRO>_FALLBACKS, vd MODEL_RESEARCH_TOPIC_FALLBACKS.
+    model_fallback: str = field(default_factory=lambda: _env("MODEL_FALLBACK", "auto"))
     temperature: float = 0.0
 
     # --- Research tools ---
@@ -466,6 +472,7 @@ class Settings:
         trong_venv = sys.prefix != getattr(sys, "base_prefix", sys.prefix)
         dong.append(f"  venv   : {'có' if trong_venv else 'KHÔNG (đang dùng Python hệ thống)'}")
         dong.append(f"  research: arch={self.research_arch} mode={self.research_mode}")
+        dong.append(f"  fallback: {self.model_fallback or 'auto'} (model du phong khi het han muc)")
         dong.append(f"  db     : {self.mo_ta_database()}")
         dong.append(f"  login  : {self.mo_ta_dang_nhap()}")
         if DOTENV_LOADED:

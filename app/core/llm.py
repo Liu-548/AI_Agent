@@ -35,16 +35,44 @@ _MODEL_SPEC_BY_ROLE = {
 }
 
 
-@lru_cache(maxsize=None)
-def get_llm(role: Role):
-    # Không có giá trị mặc định: bắt buộc gọi kèm vai trò, để không ai vô tình
-    # dồn hai thành phần vào chung một model và đốt chung một sổ hạn mức.
-    if role not in _MODEL_SPEC_BY_ROLE:
-        raise ValueError(
-            f"role không hợp lệ: {role!r}. Chọn trong {list(_MODEL_SPEC_BY_ROLE)}"
-        )
+# Nhóm vai trò để chọn model dự phòng tự động (MODEL_FALLBACK=auto):
+#   chữ : mượn model của các vai trò chữ khác, cuối cùng mới tới model ảnh (Gemini
+#         cũng trả lời chữ + gọi tool được, nhưng hạn mức miễn phí nhỏ).
+#   ảnh : CHỈ mượn model đa phương thức của các vai trò ảnh khác.
+_VAI_TRO_CHU = ("supervisor", "research", "research_topic")
+_VAI_TRO_ANH = ("vision", "describe", "utility")
 
-    provider, model = settings.split_model(_MODEL_SPEC_BY_ROLE[role]())
+
+def fallback_specs(role: Role) -> list[str]:
+    """Danh sách model dự phòng (không gồm model chính) cho một vai trò."""
+    import os
+
+    che_do = (settings.model_fallback or "auto").strip()
+    if che_do.lower() in ("off", "false", "0", "none", "tat"):
+        return []
+    chinh = (_MODEL_SPEC_BY_ROLE[role]() or "").strip()
+
+    rieng = os.getenv(f"MODEL_{role.upper()}_FALLBACKS", "").strip()
+    if rieng:
+        ung_vien = [x.strip() for x in rieng.split(",")]
+    elif che_do.lower() != "auto":
+        ung_vien = [x.strip() for x in che_do.split(",")]
+    elif role in _VAI_TRO_ANH:
+        ung_vien = [_MODEL_SPEC_BY_ROLE[r]() for r in _VAI_TRO_ANH]
+    else:
+        ung_vien = [_MODEL_SPEC_BY_ROLE[r]() for r in _VAI_TRO_CHU] + [settings.model_vision]
+
+    ket_qua: list[str] = []
+    for spec in ung_vien:
+        spec = (spec or "").strip()
+        if spec and spec != chinh and spec not in ket_qua:
+            ket_qua.append(spec)
+    return ket_qua
+
+
+def _tao_model(role: Role, spec: str):
+    """Dựng MỘT chat model từ "provider:model" (không có lớp dự phòng)."""
+    provider, model = settings.split_model(spec)
     if provider not in PROVIDERS:
         raise ValueError(
             f"Nhà cung cấp {provider!r} (vai trò {role!r}) không hợp lệ. Chọn trong {list(PROVIDERS)}."
@@ -78,6 +106,33 @@ def get_llm(role: Role):
         kwargs["reasoning_effort"] = settings.research_reasoning_effort
 
     return ChatOpenAI(**kwargs)
+
+
+@lru_cache(maxsize=None)
+def get_llm(role: Role):
+    # Không có giá trị mặc định: bắt buộc gọi kèm vai trò, để không ai vô tình
+    # dồn hai thành phần vào chung một model và đốt chung một sổ hạn mức.
+    if role not in _MODEL_SPEC_BY_ROLE:
+        raise ValueError(
+            f"role không hợp lệ: {role!r}. Chọn trong {list(_MODEL_SPEC_BY_ROLE)}"
+        )
+
+    spec_chinh = _MODEL_SPEC_BY_ROLE[role]()
+    chinh = _tao_model(role, spec_chinh)  # model chính lỗi cấu hình -> báo ngay như cũ
+
+    specs, models = [spec_chinh], [chinh]
+    for spec in fallback_specs(role):
+        try:
+            models.append(_tao_model(role, spec))
+            specs.append(spec)
+        except Exception:  # noqa: BLE001 - dự phòng thiếu key/sai tên thì bỏ qua
+            continue
+    if len(models) == 1:
+        return chinh
+
+    from app.core.fallback import FallbackChatModel
+
+    return FallbackChatModel(role=role, specs=specs, models=models)
 
 
 # --------------------------------------------------------------------------- #

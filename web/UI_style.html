@@ -1437,6 +1437,9 @@ function renderMd(raw, linkMap) {
     return keep('<a href="' + escapeHtml(l.url) + '" target="_blank" rel="noopener">' + escapeHtml(l.title) +
       "</a> — " + escapeHtml(l.source) + (l.date ? ", " + escapeHtml(l.date) : ""));
   });
+  /* Ma DOI ("doi: 10.1016/j.xxx") -> link https://doi.org/... de bam mo dung bai bao */
+  s = s.replace(/\[?\bdoi:\s*(10\.\d{4,9}\/[^\s<\]]+?)\]?(?=[\s.,;)]*(?:$|\s|<))/gim, (m, doi) =>
+    keep('<a href="https://doi.org/' + doi + '" target="_blank" rel="noopener">doi: ' + doi + "</a>"));
   s = s.replace(/(^|[\s(])(https?:\/\/[^\s<)\]]+)/g, (m, pre, url) =>
     pre + keep('<a href="' + url + '" target="_blank" rel="noopener">' + url + "</a>"));
   /* Trich dan [n]: dong NGUON "[n] ..." thanh diem den (span), con [n] trong than bai

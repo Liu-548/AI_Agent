@@ -73,7 +73,9 @@ CHU_DE = {
             "TOPIC FOCUS - food: name the dish (and the cuisine if clear), list the main "
             "ingredients you can actually see, how it is served, and how many portions or "
             "items there are. If you are unsure which dish it is, say so and describe "
-            "what is visible instead of guessing.",
+            "what is visible instead of guessing. Say what the dish IS and looks like only: do NOT state "
+            "its origin, region, history or where it is popular unless that is written in "
+            "the image; a photo cannot show it and it would be a guess.",
             ("mon gi", "mon an", "nguyen lieu", "cach nau", "do an", "nau an"),
         ),
         ChuDe(

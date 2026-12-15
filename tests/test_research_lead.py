@@ -192,3 +192,19 @@ def test_research_arch_gia_tri_la_bao_loi_ro(monkeypatch):
 
 def test_research_agent_prompt_giu_nguyen_tung_byte():
     assert hashlib.sha256(RESEARCH_AGENT_PROMPT.encode("utf-8")).hexdigest() == PROMPT_SINGLE_SHA256
+
+
+def test_prompt_lead_cam_dung_agent_bai_bao_cho_chu_de_doi_thuong():
+    p = render_lead_prompt(TOPIC_SPECS, PROFILES["standard"])
+    assert "CHOOSING THE TOPIC AGENT" in p
+    assert "NEVER use it for everyday topics" in p
+    assert "do not search unrelated sources" in p
+
+
+def test_prompt_supervisor_bam_chu_de_anh_doi_thuong():
+    from app.agents.supervisor.prompts import SUPERVISOR_PROMPT_TEMPLATE
+
+    p = SUPERVISOR_PROMPT_TEMPLATE
+    assert "IMAGE TOPIC FOCUS" in p
+    assert 'NEVER for "papers"' in p  # mon an / dong vat / dia diem khong bi hoi bai bao
+    assert "KHONG DU DU LIEU" in p and "Do NOT fill the gap" in p

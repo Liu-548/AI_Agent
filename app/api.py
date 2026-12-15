@@ -1357,6 +1357,7 @@ def ask_supervisor(
         ket_video: Optional[dict] = None
         duong_dan_khung: List[Path] = []
         if khung_video:
+            from app.agents.vision_agent import video
             from app.agents.vision_agent.video import khoi_cho_supervisor, phan_tich_khung_hinh
 
             duong_dan_khung = [_save_upload(f) for f in khung_video]
@@ -1365,7 +1366,7 @@ def ask_supervisor(
             # Khung chinh (dau, giua, cuoi) cho vision_agent_tool neu cau hoi can NHIN (video ve
             # gi, mau gi...). So 901+ de khong trung so anh that trong bo nho hoi thoai.
             n = len(duong_dan_khung)
-            chon = sorted({0, n // 2, n - 1})
+            chon = sorted({0, n // 3, (2 * n) // 3, n - 1})
             anh_kf = {901 + i: str(duong_dan_khung[j]) for i, j in enumerate(chon)}
             if bo_giai is None:
                 bo_giai = image_memory.BoGiaiAnh(None, [], UPLOAD_DIR, anh_moi=anh_kf)
@@ -1375,6 +1376,26 @@ def ask_supervisor(
             message += "\nVideo keyframes: " + ", ".join(
                 f"IMG{so} (t={thoi_diem_video[j]:g}s)" for so, j in zip(anh_kf, chon)
             ) + " (frames of the video above, NOT separate photos)"
+            # Hoi NOI DUNG clip: YOLO khong ke duoc va hay doan nham lop (cho -> gau bong ->
+            # nguoi). Bat buoc cho model NHIN cac khung chinh, khong phu thuoc viec
+            # supervisor co tu nho goi vision_agent_tool hay khong.
+            if video.la_cau_hoi_noi_dung(question):
+                from app.agents.supervisor.tools import xem_khung_video
+
+                try:
+                    mo_ta_video = xem_khung_video(question, list(anh_kf), run_config)[0]
+                except Exception:  # noqa: BLE001 - loi model khong duoc lam hong ca luot hoi
+                    __import__("logging").getLogger(__name__).exception("video: model nhin khung hinh that bai")
+                    mo_ta_video = ""
+                if mo_ta_video and not str(mo_ta_video).lstrip().startswith("ERROR"):
+                    message += (
+                        "\n[VIDEO CONTENT - what a vision model SAW in the key frames above]\n"
+                        f"{mo_ta_video}\n"
+                        "This description is already done: do NOT call vision_agent_tool for the video again. "
+                        "Use it for WHAT the objects are and what happens; use the detector block only "
+                        "for HOW MANY per frame. If they disagree about an object, trust this description.\n"
+                        "[END VIDEO CONTENT]"
+                    )
 
         if agent == "vision_agent" and saved_path is not None:
             message = f"{question}\nImage: {saved_path}"

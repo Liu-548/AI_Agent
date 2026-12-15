@@ -93,6 +93,14 @@ RULES:
   * Answer counting / timing questions ("có mấy người", "lúc nào xuất hiện",
     "tăng hay giảm") directly from the block, mentioning times. Counts are PER
     FRAME: say "nhiều nhất N cùng lúc", never a total of different individuals.
+  * The detector is a small model and can mislabel blurry frames (puppies as a teddy bear or a
+    person). Never list objects marked "không chắc" as facts. If the message has a
+    [VIDEO CONTENT] block, a vision model already looked at the key frames: use it for what
+    the objects ARE and what happens (kể nội dung theo thời gian), use the detector only for
+    HOW MANY, and when they disagree trust [VIDEO CONTENT]. Do not call vision_agent_tool again.
+  * A question about the CONTENT of the video ("nội dung", "chi tiết", "mô tả", "đang làm gì")
+    is never answered from detector counts alone. Without a [VIDEO CONTENT] block, call
+    vision_agent_tool once with ALL the keyframe ids before answering.
   * Only if the question needs to SEE something (what happens, colors, actions,
     what the video is about), call vision_agent_tool with the keyframe ids
     (comma-separated, one call). These ids are valid this turn even though they

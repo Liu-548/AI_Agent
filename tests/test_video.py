@@ -94,7 +94,7 @@ def test_api_video_tra_dong_thoi_gian(he, monkeypatch):  # noqa: F811
     assert v["classes"]["dog"]["max"] == 3 and v["duration"] == 4.0
     tin = he.model.tin_nguoi_dung_cuoi
     assert "[VIDEO]" in tin and "t=2s: chó 3" in tin
-    assert "Video keyframes: IMG901 (t=0s), IMG902 (t=2s), IMG903 (t=3s)" in tin
+    assert "Video keyframes: IMG901 (t=0s), IMG902 (t=1s), IMG903 (t=2s), IMG904 (t=3s)" in tin
     # lịch sử giữ ảnh nhỏ khung đầu cho bong bóng tin nhắn
     cid = r.json()["conversation_id"]
     assert he.store.lay_tin_nhan(cid)[0]["extras"]["video_thumb_base64"]
@@ -164,3 +164,90 @@ def test_video_tong_theo_nhom():
     assert ket["summary"].startswith("Theo nhóm, nhiều nhất cùng lúc: Người 1; Động vật 3.")
     khoi = khoi_cho_supervisor(ket, 4.0)
     assert "t=1s: chó 2, người 1 | theo nhóm: Động vật 2, Người 1" in khoi
+
+
+# --- Sửa nhãn nhầm của YOLO nhỏ trên khung video ---------------------------------------
+def _kich_ban(ds):
+    it = iter(ds)
+    return lambda ref: fake_detector_factory(next(it))(ref)
+
+
+def test_nhan_de_nham_do_tin_cay_thap_doi_sang_nhan_chu_dao():
+    # Chó chắc chắn ở 3 khung; khung 4 bị đoán là gấu bông 0.45 -> phải tính là chó.
+    ds = [
+        [("dog", 0.9, (1, 1, 5, 5))],
+        [("dog", 0.8, (1, 1, 5, 5))],
+        [("dog", 0.7, (1, 1, 5, 5))],
+        [("teddy bear", 0.45, (1, 1, 5, 5))],
+    ]
+    ket = phan_tich_khung_hinh(["a", "b", "c", "d"], [0, 1, 2, 3], "", detector=_kich_ban(ds))
+    assert [f["counting"] for f in ket["frames"]] == [{"dog": 1}] * 4
+    assert ket["corrections"] == {"dominant": "dog", "relabeled": 1}
+    assert "teddy bear" not in ket["classes"]
+
+
+def test_nhan_nham_van_duoc_dem_khi_hoi_rieng_ve_cho():
+    ds = [[("dog", 0.9, (1, 1, 5, 5))], [("dog", 0.8, (1, 1, 5, 5))], [("teddy bear", 0.5, (1, 1, 5, 5))]]
+    ket = phan_tich_khung_hinh(["a", "b", "c"], [0, 1, 2], "Có mấy con chó?", detector=_kich_ban(ds))
+    assert [f["counting"].get("dog", 0) for f in ket["frames"]] == [1, 1, 1]
+
+
+def test_gau_bong_tin_cay_cao_khong_bi_doi_va_khong_co_chu_dao_thi_giu_nguyen():
+    ds = [[("teddy bear", 0.9, (1, 1, 5, 5))], [("dog", 0.9, (1, 1, 5, 5))]]
+    ket = phan_tich_khung_hinh(["a", "b"], [0, 1], "", detector=_kich_ban(ds))
+    assert ket["frames"][0]["counting"] == {"teddy bear": 1}  # chỉ 1 khung chó -> chưa đủ làm chủ đạo
+    assert ket["corrections"]["relabeled"] == 0
+
+
+def test_nhieu_duoi_nguong_bi_bo_va_do_tin_cay_thap_duoc_danh_dau_khong_chac():
+    ds = [[("person", 0.2, (1, 1, 5, 5)), ("dog", 0.9, (1, 1, 5, 5))], [("person", 0.42, (1, 1, 5, 5))]]
+    ket = phan_tich_khung_hinh(["a", "b"], [0, 1], "", detector=_kich_ban(ds))
+    assert ket["frames"][0]["counting"] == {"dog": 1}  # 0.2 < 0.35: bỏ
+    assert ket["frames"][1]["uncertain"] == {"person": 1}
+    assert "không chắc: người 1" in khoi_cho_supervisor(ket, 2.0)
+
+
+def test_cau_hoi_noi_dung():
+    from app.agents.vision_agent.video import la_cau_hoi_noi_dung
+
+    assert la_cau_hoi_noi_dung("Nội dung chi tiết về clip và có bao nhiêu vật thể trong clip")
+    assert la_cau_hoi_noi_dung("trong clip đang làm gì vậy")
+    assert not la_cau_hoi_noi_dung("Trong video có mấy con chó?")
+
+
+def test_api_hoi_noi_dung_clip_thi_model_nhin_khung_truoc(he, monkeypatch):  # noqa: F811
+    monkeypatch.setattr("app.agents.vision_agent.tools.default_detector", _detector_theo_thu_tu())
+    da_goi = {}
+
+    def _nhin(query, ds_so, config):
+        da_goi["so"] = list(ds_so)
+        return "Ba chú chó con vàng chơi trên nền xi măng.", {}
+
+    monkeypatch.setattr("app.agents.supervisor.tools.xem_khung_video", _nhin)
+    he.model.kich_ban(AIMessage(content="ok"))
+    r = _gui_video(he, cau_hoi="Nội dung chi tiết về clip và có bao nhiêu vật thể")
+    assert r.status_code == 200, r.text
+    assert da_goi["so"] == [901, 902, 903, 904]
+    tin = he.model.tin_nguoi_dung_cuoi
+    assert "[VIDEO CONTENT" in tin and "Ba chú chó con vàng" in tin and "do NOT call vision_agent_tool" in tin
+
+
+def test_api_cau_hoi_dem_thuan_tuy_khong_goi_model_nhin(he, monkeypatch):  # noqa: F811
+    monkeypatch.setattr("app.agents.vision_agent.tools.default_detector", _detector_theo_thu_tu())
+    monkeypatch.setattr(
+        "app.agents.supervisor.tools.xem_khung_video",
+        lambda *a, **k: (_ for _ in ()).throw(AssertionError("khong duoc goi")),
+    )
+    he.model.kich_ban(AIMessage(content="ok"))
+    r = _gui_video(he, cau_hoi="Trong video có mấy con chó?")
+    assert r.status_code == 200, r.text
+    assert "[VIDEO CONTENT" not in he.model.tin_nguoi_dung_cuoi
+
+
+def test_api_model_nhin_loi_thi_van_tra_loi_tu_yolo(he, monkeypatch):  # noqa: F811
+    monkeypatch.setattr("app.agents.vision_agent.tools.default_detector", _detector_theo_thu_tu())
+    monkeypatch.setattr("app.agents.supervisor.tools.xem_khung_video", lambda *a, **k: ("ERROR: VISION_LLM_FAILED", {}))
+    he.model.kich_ban(AIMessage(content="ok"))
+    r = _gui_video(he, cau_hoi="Mô tả clip này")
+    assert r.status_code == 200, r.text
+    assert "[VIDEO CONTENT" not in he.model.tin_nguoi_dung_cuoi and "[VIDEO]" in he.model.tin_nguoi_dung_cuoi

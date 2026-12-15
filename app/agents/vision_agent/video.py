@@ -17,12 +17,113 @@ Lưu ý quan trọng khi diễn giải: đếm theo KHUNG, không theo dõi từ
 
 from __future__ import annotations
 
+import re
 from typing import Callable, Dict, List, Optional
 
+from app.agents.vision_agent.topics import khong_dau
 from app.agents.vision_agent.labels import NHOM_KHAC, NHOM_VAT, loc_theo_lop, lop_tu_cau_hoi, nhom_cua, ten_viet
 
 SO_KHUNG_TOI_DA = 8
 THOI_LUONG_TOI_DA = 30.0  # giây. Luôn tối đa 8 khung: video dài thì khung thưa hơn.
+
+# --- Độ chính xác của YOLO nhỏ (yolo11n) trên khung video ---------------------------
+# Khung video bị nén, mờ, hay nhoè chuyển động nên yolo11n hay đoán nhầm: chó con thành
+# gấu bông, thành người, thành bát. Ba lớp phòng thủ, đều xác định (không tốn lượt model):
+#   1. bỏ phát hiện có độ tin cậy dưới VIDEO_CONF_TOI_THIEU (phần lớn là nhiễu);
+#   2. nhãn "dễ nhầm" (chó/mèo/gấu bông/cừu/gấu) có độ tin cậy thấp thì đổi sang nhãn
+#      CHỦ ĐẠO của video (nhãn nhìn thấy chắc chắn ở nhiều khung nhất);
+#   3. phát hiện còn lại nhưng độ tin cậy dưới CONF_CHAC_CHAN bị đánh dấu "không chắc"
+#      để supervisor không kể như sự thật.
+VIDEO_CONF_TOI_THIEU = 0.35
+CONF_CHAC_CHAN = 0.50
+CONF_DOI_NHAN_DUOI = 0.60
+SO_KHUNG_CHU_DAO_TOI_THIEU = 2
+NHOM_DE_NHAM = frozenset({"dog", "cat", "teddy bear", "sheep", "bear"})
+
+
+def _dem_lai(detections: List[dict]) -> Dict[str, int]:
+    dem: Dict[str, int] = {}
+    for d in detections:
+        dem[d["class"]] = dem.get(d["class"], 0) + 1
+    return dem
+
+
+def nhan_chu_dao(ds_khung: List[List[dict]]) -> Optional[str]:
+    """Nhãn dễ nhầm xuất hiện CHẮC CHẮN (>= CONF_CHAC_CHAN) ở nhiều khung nhất, hoặc None.
+
+    Cần ít nhất SO_KHUNG_CHU_DAO_TOI_THIEU khung; hoà thì lấy nhãn có tổng độ tin cậy cao hơn.
+    """
+    so_khung: Dict[str, int] = {}
+    tong: Dict[str, float] = {}
+    for dets in ds_khung:
+        thay = set()
+        for d in dets:
+            c = d["class"]
+            if c in NHOM_DE_NHAM and d.get("confidence", 0) >= CONF_CHAC_CHAN:
+                tong[c] = tong.get(c, 0.0) + float(d["confidence"])
+                thay.add(c)
+        for c in thay:
+            so_khung[c] = so_khung.get(c, 0) + 1
+    ung_vien = [c for c, n in so_khung.items() if n >= SO_KHUNG_CHU_DAO_TOI_THIEU]
+    if not ung_vien:
+        return None
+    return max(ung_vien, key=lambda c: (so_khung[c], tong[c]))
+
+
+def loc_va_sua_nhan(ket_qua_tung_khung: List[dict]) -> tuple:
+    """Lọc nhiễu + sửa nhãn nhầm cho kết quả YOLO của MỌI khung (đã parse_yolo_results).
+
+    Trả (kết quả đã sửa theo cùng thứ tự, ghi chú). Mỗi kết quả vẫn có dạng
+    {"counting", "detections"}; detection bị đổi nhãn có thêm "relabeled_from".
+    """
+    loc = [
+        [d for d in kq["detections"] if d.get("confidence", 1.0) >= VIDEO_CONF_TOI_THIEU]
+        for kq in ket_qua_tung_khung
+    ]
+    chu_dao = nhan_chu_dao(loc)
+    so_doi = 0
+    ra = []
+    for dets in loc:
+        moi = []
+        for d in dets:
+            d = dict(d)
+            if (
+                chu_dao
+                and d["class"] in NHOM_DE_NHAM
+                and d["class"] != chu_dao
+                and d.get("confidence", 1.0) < CONF_DOI_NHAN_DUOI
+            ):
+                d["relabeled_from"] = d["class"]
+                d["class"] = chu_dao
+                so_doi += 1
+            moi.append(d)
+        ra.append({"counting": _dem_lai(moi), "detections": moi})
+    ghi_chu = {"dominant": chu_dao, "relabeled": so_doi}
+    return ra, ghi_chu
+
+
+def so_khong_chac(detections: List[dict]) -> Dict[str, int]:
+    """{lớp: số phát hiện có độ tin cậy dưới CONF_CHAC_CHAN} của một khung."""
+    dem: Dict[str, int] = {}
+    for d in detections:
+        if d.get("confidence", 1.0) < CONF_CHAC_CHAN:
+            dem[d["class"]] = dem.get(d["class"], 0) + 1
+    return dem
+
+
+# Câu hỏi muốn BIẾT NỘI DUNG video (cảnh gì, đang làm gì, màu gì...) chứ không chỉ đếm.
+# Với câu này phải có model NHÌN khung hình: YOLO chỉ cho tên lớp và số đếm, không kể được
+# nội dung, và có thể đoán nhầm lớp. Viết KHÔNG DẤU vì so khớp sau khi bỏ dấu.
+_NOI_DUNG_RE = re.compile(
+    r"\b(?:noi dung|chi tiet|mo ta|ve gi|dien ra|xay ra|dang lam|lam gi|hanh dong|"
+    r"boi canh|khung canh|mau gi|mau sac|nhu the nao|trong clip co gi|trong video co gi|"
+    r"tom tat|ke lai|giai thich|what happens|describe|what is the video|what is the clip)\b"
+)
+
+
+def la_cau_hoi_noi_dung(cau_hoi: str) -> bool:
+    """Câu hỏi có đòi nội dung / mô tả video không (cần model nhìn, không chỉ YOLO)."""
+    return bool(_NOI_DUNG_RE.search(khong_dau(cau_hoi or "")))
 
 
 def _giay(t: float) -> str:
@@ -45,9 +146,20 @@ def phan_tich_khung_hinh(
     chay = detector or default_detector
     loai = lop_tu_cau_hoi(cau_hoi)
     frames: List[dict] = []
-    for p, t in zip(duong_dan[:SO_KHUNG_TOI_DA], thoi_diem[:SO_KHUNG_TOI_DA]):
-        kq = loc_theo_lop(parse_yolo_results(chay(p)), loai)
-        frames.append({"t": round(float(t), 2), "counting": kq["counting"], "detections": kq["detections"]})
+    ds_t = [float(t) for t in thoi_diem[:SO_KHUNG_TOI_DA]]
+    # Sửa nhãn nhầm TRƯỚC khi lọc theo câu hỏi, để chó bị đoán thành gấu bông vẫn được
+    # tính là chó khi người dùng hỏi "có mấy con chó".
+    da_sua, ghi_chu = loc_va_sua_nhan(
+        [parse_yolo_results(chay(p)) for p in duong_dan[:SO_KHUNG_TOI_DA]]
+    )
+    for t, kq0 in zip(ds_t, da_sua):
+        kq = loc_theo_lop(kq0, loai)
+        frames.append({
+            "t": round(t, 2),
+            "counting": kq["counting"],
+            "detections": kq["detections"],
+            "uncertain": so_khong_chac(kq["detections"]),
+        })
 
     cac_lop = sorted({c for f in frames for c in f["counting"]})
     lop: Dict[str, dict] = {}
@@ -70,6 +182,7 @@ def phan_tich_khung_hinh(
         "classes": lop,
         "groups": nhom,
         "filtered_by": sorted(loai),
+        "corrections": ghi_chu,
         "summary": tom_tat(frames, lop, nhom),
     }
 
@@ -140,6 +253,9 @@ def khoi_cho_supervisor(ket: dict, thoi_luong: float) -> str:
     ]
     for f in frames:
         ta = ", ".join(f"{ten_viet(c)} {k}" for c, k in f["counting"].items()) or "không có gì"
+        kc = f.get("uncertain") or {}
+        if kc:
+            ta += " (không chắc: " + ", ".join(f"{ten_viet(c)} {k}" for c, k in kc.items()) + ")"
         nhom = {}
         for c, k in f["counting"].items():
             nhom[nhom_cua(c)] = nhom.get(nhom_cua(c), 0) + k
@@ -151,6 +267,18 @@ def khoi_cho_supervisor(ket: dict, thoi_luong: float) -> str:
         ket["summary"],
         "Counts are PER FRAME, not tracked individuals: say 'nhiều nhất N cùng lúc', never claim "
         "a total number of different individuals in the whole video.",
+        "The detector is a small model and can mislabel blurry frames (a puppy as a teddy bear "
+        "or a person). Items marked 'không chắc' are low-confidence guesses: do not state them as "
+        "fact. If a vision description of the frames is available, trust IT for what the "
+        "objects are and use the detector only for how many.",
+    ]
+    ghi = ket.get("corrections") or {}
+    if ghi.get("relabeled"):
+        dong.append(
+            f"Note: {ghi['relabeled']} low-confidence detection(s) were relabeled "
+            f"as '{ghi['dominant']}', the label seen with confidence in several frames."
+        )
+    dong += [
         "[END VIDEO]",
     ]
     return "\n".join(dong)

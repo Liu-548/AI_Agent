@@ -122,8 +122,7 @@ SO_VAT_TOI_DA_MOI_KHUNG = 40
 log = logging.getLogger(__name__)
 
 
-def doc_xac_minh(text: str, so_khung: int) -> Optional[tuple]:
-    """Đọc JSON model trả về -> ([{lớp: số}, ...] đúng `so_khung` phần tử, ghi chú) hoặc None."""
+def _doc_json_xac_minh(text: str) -> Optional[dict]:
     if not text:
         return None
     khop = re.search(r"\{.*\}", text, re.S)
@@ -131,36 +130,100 @@ def doc_xac_minh(text: str, so_khung: int) -> Optional[tuple]:
         return None
     try:
         data = json.loads(khop.group(0))
-        mang = data["frames"]
-    except (ValueError, KeyError, TypeError):
+    except ValueError:
         return None
-    if not isinstance(mang, list):
+    return data if isinstance(data, dict) and isinstance(data.get("frames"), list) else None
+
+
+def _ten_lop(ten) -> Optional[str]:
+    ten = str(ten).strip().lower()
+    return ten if ten and len(ten) <= 30 else None
+
+
+def doc_xac_minh(text: str, so_khung: int) -> Optional[tuple]:
+    """Đọc JSON model trả về -> ([{lớp: số}, ...] đúng `so_khung` phần tử, ghi chú) hoặc None.
+
+    "objects" có thể là danh sách {"label", "box_2d"} (mỗi vật một phần tử) hoặc dict
+    {lớp: số} (định dạng cũ). JSON sai / thiếu khung / số vô lý -> None.
+    """
+    data = _doc_json_xac_minh(text)
+    if data is None:
         return None
     theo_so: Dict[int, Dict[str, int]] = {}
-    for muc in mang:
+    for muc in data["frames"]:
         try:
             n = int(muc["n"])
             vat = muc.get("objects") or {}
         except (KeyError, TypeError, ValueError, AttributeError):
             return None
-        if not isinstance(vat, dict):
-            return None
         dem: Dict[str, int] = {}
-        for ten, k in vat.items():
-            ten = str(ten).strip().lower()
-            try:
-                k = int(k)
-            except (TypeError, ValueError):
+        if isinstance(vat, dict):
+            for ten, k in vat.items():
+                ten = _ten_lop(ten)
+                try:
+                    k = int(k)
+                except (TypeError, ValueError):
+                    return None
+                if ten is None or k < 0 or k > SO_VAT_TOI_DA_MOI_KHUNG:
+                    return None
+                if k:
+                    dem[ten] = k
+        elif isinstance(vat, list):
+            for o in vat:
+                ten = _ten_lop(o.get("label")) if isinstance(o, dict) else None
+                if ten is None:
+                    return None
+                dem[ten] = dem.get(ten, 0) + 1
+            if sum(dem.values()) > SO_VAT_TOI_DA_MOI_KHUNG:
                 return None
-            if not ten or len(ten) > 30 or k < 0 or k > SO_VAT_TOI_DA_MOI_KHUNG:
-                return None
-            if k:
-                dem[ten] = k
+        else:
+            return None
         theo_so[n] = dem
     if any(i not in theo_so for i in range(1, so_khung + 1)):
         return None
     ghi_chu = data.get("notes")
     return [theo_so[i] for i in range(1, so_khung + 1)], (ghi_chu if isinstance(ghi_chu, str) else "")
+
+
+def doc_hop_xac_minh(text: str, so_khung: int, kich_thuoc: List[tuple]) -> List[Optional[List[dict]]]:
+    """Khung (hộp) mà model vẽ: mỗi khung hình một danh sách {"class","bbox"} theo pixel ảnh.
+
+    box_2d [ymin,xmin,ymax,xmax] chuẩn hoá 0-1000 -> [x1,y1,x2,y2] pixel. Khung hình không
+    có hộp hợp lệ cho MỌI vật (định dạng cũ, hộp hỏng) thì phần tử đó là None: khi ấy chỉ
+    dùng số đếm. Luôn trả đúng `so_khung` phần tử.
+    """
+    ra: List[Optional[List[dict]]] = [None] * so_khung
+    data = _doc_json_xac_minh(text)
+    if data is None:
+        return ra
+    for muc in data["frames"]:
+        try:
+            i = int(muc["n"]) - 1
+            vat = muc.get("objects")
+            w, h = kich_thuoc[i]
+        except (KeyError, TypeError, ValueError, IndexError, AttributeError):
+            continue
+        if not 0 <= i < so_khung or not isinstance(vat, list) or not w or not h:
+            continue
+        hop: List[dict] = []
+        ok = True
+        for o in vat:
+            ten = _ten_lop(o.get("label")) if isinstance(o, dict) else None
+            try:
+                y1, x1, y2, x2 = (min(1000.0, max(0.0, float(v))) for v in o["box_2d"])
+            except (KeyError, TypeError, ValueError):
+                ten = None
+            if ten is None or y2 <= y1 or x2 <= x1:
+                ok = False
+                break
+            hop.append({
+                "class": ten,
+                "bbox": [round(x1 / 1000 * w), round(y1 / 1000 * h), round(x2 / 1000 * w), round(y2 / 1000 * h)],
+                "source": "vision",
+            })
+        if ok:
+            ra[i] = hop
+    return ra
 
 
 def ap_dung_dem(kq: dict, dem_moi: Dict[str, int]) -> dict:
@@ -194,6 +257,16 @@ def ap_dung_dem(kq: dict, dem_moi: Dict[str, int]) -> dict:
     return {"counting": dict(dem_moi), "detections": giu}
 
 
+def _kich_thuoc_anh(duong_dan: str) -> tuple:
+    try:
+        from PIL import Image
+
+        with Image.open(duong_dan) as im:
+            return im.size
+    except Exception:  # noqa: BLE001
+        return (0, 0)
+
+
 def tao_xac_minh(duong_dan: List[str], thoi_diem: List[float], vision_llm=None) -> Callable:
     """Hàm kiểm tra cho phan_tich_khung_hinh(xac_minh=...): (kết quả YOLO, thời điểm) -> đếm mới / None."""
 
@@ -204,6 +277,7 @@ def tao_xac_minh(duong_dan: List[str], thoi_diem: List[float], vision_llm=None) 
         n = len(da_sua)
         anh = [(f"{i + 1} (t={_giay(t)})", p) for i, (p, t) in enumerate(zip(duong_dan[:n], ds_t))]
         so_dem = {nhan: kq["counting"] for (nhan, _), kq in zip(anh, da_sua)}
+        kich_thuoc = [_kich_thuoc_anh(p) for _, p in anh]
         try:
             text = tra_loi_nhieu_anh(
                 anh,
@@ -220,7 +294,10 @@ def tao_xac_minh(duong_dan: List[str], thoi_diem: List[float], vision_llm=None) 
         if str(text).lstrip().startswith("ERROR"):
             log.warning("video: model kiểm tra trả lỗi: %s", str(text)[:200])
             return None
-        return doc_xac_minh(text, n)
+        dem = doc_xac_minh(text, n)
+        if dem is None:
+            return None
+        return dem[0], dem[1], doc_hop_xac_minh(text, n, kich_thuoc)
 
     return _chay
 
@@ -280,8 +357,16 @@ def phan_tich_khung_hinh(
         # Model nhìn ảnh kiểm tra lại (chạy trên kết quả CHƯA lọc theo câu hỏi).
         ket_xm = xac_minh(da_sua, ds_t)
         if ket_xm:
-            dem_moi, nhan_xet = ket_xm
-            da_sua = [ap_dung_dem(kq, dem) for kq, dem in zip(da_sua, dem_moi)]
+            dem_moi, nhan_xet, *phu = ket_xm
+            hop = phu[0] if phu else [None] * len(da_sua)
+            moi = []
+            for kq, dem, h in zip(da_sua, dem_moi, hop):
+                if h is not None:
+                    # Model nhìn ảnh đã chỉ rõ từng vật + hộp: tin hơn YOLO nhỏ ở cả tên lẫn số lượng.
+                    moi.append({"counting": _dem_lai(h), "detections": h, "source": "vision"})
+                else:
+                    moi.append(ap_dung_dem(kq, dem))
+            da_sua = moi
             ghi_chu["verified"] = True
             ghi_chu["notes"] = nhan_xet
     for t, kq0 in zip(ds_t, da_sua):
@@ -292,6 +377,7 @@ def phan_tich_khung_hinh(
             "detections": kq["detections"],
             # đã được model kiểm tra thì không còn "không chắc" theo độ tin cậy của YOLO
             "uncertain": {} if ghi_chu["verified"] else so_khong_chac(kq["detections"]),
+            "source": "vision" if kq0.get("source") == "vision" else "yolo",
         })
 
     cac_lop = sorted({c for f in frames for c in f["counting"]})

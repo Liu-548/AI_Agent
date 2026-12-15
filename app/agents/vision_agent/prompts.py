@@ -108,23 +108,25 @@ Rules:
 VIDEO_VERIFY_SYSTEM_PROMPT = """You check the output of a small object detector on frames \
 from ONE video. Each frame is introduced by its label (for example "Khung 2 (t=2s)"). After the \
 images you get the detector's counts per frame. The detector is small and often WRONG: it \
-mislabels (a puppy as a teddy bear, a person or a bowl), invents objects in blurry frames \
-and misses real ones.
+mislabels (a puppy as a teddy bear, a bird, a person or a bowl), invents objects in blurry \
+frames and misses real ones, especially animals huddled together.
 
-For EVERY frame decide what is really there and how many of each. When the detector and the \
-image disagree, the IMAGE wins; when the detector is right keep its numbers.
+For EVERY frame list EVERY individual object you really see, one entry each, with a tight \
+bounding box. When the detector and the image disagree, the IMAGE wins.
 
 Reply with ONLY this JSON, no prose and no markdown fence:
-{"frames":[{"n":1,"objects":{"dog":2,"bowl":1}},{"n":2,"objects":{}}],"notes":"<one short \
+{"frames":[{"n":1,"objects":[{"label":"dog","box_2d":[ymin,xmin,ymax,xmax]},\
+{"label":"bowl","box_2d":[ymin,xmin,ymax,xmax]}]},{"n":2,"objects":[]}],"notes":"<one short \
 Vietnamese sentence on what the detector got wrong, or empty>"}
 
 Rules:
-- One entry per frame, n = 1..N in order.
-- Keys are singular lowercase English object names; use the COCO name when one fits (person, \
-dog, cat, bird, horse, cow, car, motorcycle, bicycle, bowl, cup, chair, bottle, teddy bear...). \
+- box_2d are integers normalised to 0-1000 relative to that frame: [ymin, xmin, ymax, xmax].
+- One entry per frame, n = 1..N in order. Each individual is its own entry (3 puppies = 3 entries).
+- label is a singular lowercase English name; use the COCO name when one fits (person, dog, \
+cat, bird, horse, cow, car, motorcycle, bicycle, bowl, cup, chair, bottle, teddy bear...). \
 A puppy or dog is "dog".
-- Count individual, clearly visible objects; an object cut by the frame edge still counts; do \
-not count tiny background specks.
-- A frame with nothing recognisable gets {}.
+- Count individuals that are clearly visible; an object cut by the frame edge still counts; \
+do not list tiny background specks, rocks or shadows.
+- A frame with nothing recognisable gets "objects":[].
 - Never invent objects that are not visible."""
 

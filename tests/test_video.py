@@ -368,7 +368,8 @@ def test_tao_xac_minh_goi_model_mot_luot_voi_so_dem_yolo(monkeypatch, tmp_path):
         duong.append(str(p))
     da_sua = [{"counting": {"teddy bear": 1}, "detections": []}, {"counting": {}, "detections": []}]
     kq = tao_xac_minh(duong, [0, 2], vision_llm=_Llm())(da_sua, [0.0, 2.0])
-    assert kq == ([{"dog": 2}, {"dog": 1}], "")
+    assert kq[:2] == ([{"dog": 2}, {"dog": 1}], "")
+    assert kq[2] == [None, None]  # định dạng cũ (dict) không có hộp -> chỉ dùng số đếm
     assert len(goi) == 1
     chu = [p["text"] for p in goi[0][1].content if p.get("type") == "text"]
     assert "Khung 2 (t=2s):" in chu and any("Khung 1 (t=0s): gấu bông 1" in c for c in chu)
@@ -391,3 +392,45 @@ def test_api_xac_minh_bat_thi_supervisor_nhan_so_dem_da_sua(he, monkeypatch):  #
     tin = he.model.tin_nguoi_dung_cuoi
     assert "t=2s: chó 2" in tin and "CHECKED by a vision model" in tin
     assert r.json()["video"]["classes"]["dog"]["max"] == 2
+
+
+# --- Model vẽ hộp từng vật (đếm + định vị chính xác hơn YOLO nhỏ) --------------------------
+JSON_CO_HOP = (
+    '{"frames":[{"n":1,"objects":['
+    '{"label":"Dog","box_2d":[100,200,500,600]},{"label":"dog","box_2d":[0,0,1000,500]},'
+    '{"label":"bowl","box_2d":[800,800,900,900]}]},{"n":2,"objects":[]}],"notes":"chim là chó con"}'
+)
+
+
+def test_doc_xac_minh_dang_danh_sach_vat_co_hop():
+    from app.agents.vision_agent.video import doc_hop_xac_minh, doc_xac_minh
+
+    assert doc_xac_minh(JSON_CO_HOP, 2) == ([{"dog": 2, "bowl": 1}, {}], "chim là chó con")
+    hop = doc_hop_xac_minh(JSON_CO_HOP, 2, [(400, 200), (400, 200)])
+    # box_2d [ymin,xmin,ymax,xmax] 0-1000 -> [x1,y1,x2,y2] pixel
+    assert hop[0][0] == {"class": "dog", "bbox": [80, 20, 240, 100], "source": "vision"}
+    assert hop[1] == []
+
+
+def test_hop_hong_thi_khung_do_chi_dung_so_dem():
+    from app.agents.vision_agent.video import doc_hop_xac_minh
+
+    xau = '{"frames":[{"n":1,"objects":[{"label":"dog","box_2d":[500,500,100,100]}]}]}'  # ymax < ymin
+    assert doc_hop_xac_minh(xau, 1, [(100, 100)]) == [None]
+    thieu = '{"frames":[{"n":1,"objects":[{"label":"dog"}]}]}'
+    assert doc_hop_xac_minh(thieu, 1, [(100, 100)]) == [None]
+
+
+def test_phan_tich_dung_hop_cua_model_thay_hop_yolo_sai():
+    ds = [[("bird", 0.45, (1, 1, 5, 5)), ("bird", 0.33, (6, 6, 9, 9))]]
+    hop = [[
+        {"class": "dog", "bbox": [1, 1, 5, 5], "source": "vision"},
+        {"class": "dog", "bbox": [6, 6, 9, 9], "source": "vision"},
+        {"class": "dog", "bbox": [2, 2, 4, 4], "source": "vision"},
+    ]]
+    ket = phan_tich_khung_hinh(
+        ["a"], [5.5], "", detector=_kich_ban(ds), xac_minh=lambda *_: ([{"dog": 3}], "chim là chó", hop)
+    )
+    f = ket["frames"][0]
+    assert f["counting"] == {"dog": 3} and f["source"] == "vision" and len(f["detections"]) == 3
+    assert "bird" not in ket["classes"] and ket["classes"]["dog"]["max"] == 3

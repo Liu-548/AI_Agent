@@ -296,6 +296,7 @@ def _video_cho_ui(ket: dict, duong_dan: List[Path], thoi_luong: float) -> dict:
         "classes": ket["classes"],
         "groups": ket.get("groups", {}),
         "summary": ket["summary"],
+        "verified": bool((ket.get("corrections") or {}).get("verified")),
         "image_size": kich_thuoc,
         "thumbs": thumbs,
         "ten_viet": nhan_viet(ket["classes"].keys()),

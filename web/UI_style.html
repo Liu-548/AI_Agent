@@ -1779,6 +1779,20 @@ let demVideo = 0;
    /api/model/info. Thu vien ghim dung phien ban 1.20.1 = onnxruntime cua server.
    Chay tren CPU (WASM, 1 luong) cua may nguoi dung: server khong ton gi. */
 const ORT_CDN = "https://cdn.jsdelivr.net/npm/onnxruntime-web@1.20.1/dist/";
+/* YOLO nho hay doan nham thu cung / thu bong (cho con -> gau bong, chim, cuu...). Server co mot
+   luot model nhin anh kiem tra lai video (VIDEO_VERIFY), nen danh sach vat THAT cua video la
+   v.classes. O nhan dien truc tiep dung danh sach do de sua nhan cho dung. */
+const NHOM_DE_NHAM = ["dog", "cat", "bird", "sheep", "bear", "teddy bear", "horse", "cow"];
+const NGUONG_NHOM = 0.2;      /* diem cua LOP DE NHAM cao nhat de ghi nhan mot con vat (thap hon conf thuong) */
+const NGUONG_GIU_LOP_LA = 0.6; /* lop khong co trong danh sach da kiem tra: chi giu neu that chac */
+
+function huongNhanVideo(vd) {
+  const cls = (vd && vd.classes) || {};
+  const lopThat = new Set(Object.keys(cls));
+  let chuDao = null, max = 0;
+  lopThat.forEach((c) => { if (NHOM_DE_NHAM.includes(c) && cls[c].max > max) { max = cls[c].max; chuDao = c; } });
+  return { lopThat, chuDao, daKiemTra: !!(vd && vd.verified) };
+}
 let yoloWeb = null;
 
 function napScript(src) {
@@ -1805,8 +1819,10 @@ function napYoloWeb(baoTien) {
       const session = await ort.InferenceSession.create(buf, { executionProviders: ["wasm"] });
       const S = info.imgsz || 640;
       const cv = document.createElement("canvas"); cv.width = S; cv.height = S;
+      const names = info.names;
       return { session, S, cv, ctx: cv.getContext("2d", { willReadFrequently: true }), buf: new Float32Array(3 * S * S),
-        names: info.names, tenViet: info.ten_viet || {}, conf: Math.max(0.3, info.conf || 0.25), iou: info.iou || 0.45 };
+        names, tenViet: info.ten_viet || {}, conf: Math.max(0.3, info.conf || 0.25), iou: info.iou || 0.45,
+        laNhom: Array.from(names, (n) => NHOM_DE_NHAM.includes(n)) };
     })();
     yoloWeb.catch(() => { yoloWeb = null; });
   }
@@ -1828,7 +1844,7 @@ function iouHop(a, b) {
 }
 
 /* Mot lan nhan dien tren khung hien tai cua video -> [{c, s, x1, y1, x2, y2}] theo pixel video. */
-async function yoloKhung(m, v) {
+async function yoloKhung(m, v, huong) {
   const W = v.videoWidth, H = v.videoHeight, S = m.S;
   const tl = Math.min(S / W, S / H), nw = Math.round(W * tl), nh = Math.round(H * tl);
   const dx = Math.floor((S - nw) / 2), dy = Math.floor((S - nh) / 2);
@@ -1839,12 +1855,27 @@ async function yoloKhung(m, v) {
   const ra = await m.session.run({ [m.session.inputNames[0]]: new ort.Tensor("float32", f, [1, 3, S, S]) });
   const o = ra[m.session.outputNames[0]], C = o.dims[1], N = o.dims[2], x = o.data;
   const ds = [];
+  const idChuDao = huong && huong.chuDao ? m.names.indexOf(huong.chuDao) : -1;
   for (let j = 0; j < N; j++) {
-    let tot = 0, lop = -1;
-    for (let c = 4; c < C; c++) { const sc = x[c * N + j]; if (sc > tot) { tot = sc; lop = c - 4; } }
-    if (tot < m.conf) continue;
+    let tot = 0, lop = -1, nhom = 0;
+    for (let c = 4; c < C; c++) {
+      const sc = x[c * N + j];
+      if (sc > tot) { tot = sc; lop = c - 4; }
+      if (m.laNhom[c - 4] && sc > nhom) nhom = sc;
+    }
+    let daDoi = false;
+    if (idChuDao >= 0 && nhom >= NGUONG_NHOM && (lop < 0 || m.laNhom[lop] || tot < m.conf)) {
+      /* Day la mot con vat: server (model nhin anh) cho biet video co "chuDao" -> goi dung ten,
+         va chap nhan diem thap hon vi chó con hay bi YOLO cham diem thap. */
+      if (lop !== idChuDao) daDoi = true;
+      lop = idChuDao; tot = Math.max(nhom, tot);
+    } else {
+      if (tot < m.conf) continue;
+      /* Lop khong co trong danh sach vat that cua video (vd chim, gau bong, bat): bo neu khong that chac. */
+      if (huong && huong.daKiemTra && !huong.lopThat.has(m.names[lop]) && tot < NGUONG_GIU_LOP_LA) continue;
+    }
     const cx = x[j], cy = x[N + j], w = x[2 * N + j], h = x[3 * N + j];
-    ds.push({ c: lop, s: tot, x1: (cx - w / 2 - dx) / tl, y1: (cy - h / 2 - dy) / tl, x2: (cx + w / 2 - dx) / tl, y2: (cy + h / 2 - dy) / tl });
+    ds.push({ c: lop, s: tot, dd: daDoi, x1: (cx - w / 2 - dx) / tl, y1: (cy - h / 2 - dy) / tl, x2: (cx + w / 2 - dx) / tl, y2: (cy + h / 2 - dy) / tl });
   }
   return nmsLop(ds, m.iou);
 }
@@ -1867,7 +1898,7 @@ function veKhungLive(st, ds) {
     const mau = MAU_LOP[b.c % MAU_LOP.length];
     const x = ox + b.x1 * k, y = oy + b.y1 * k, w = (b.x2 - b.x1) * k, h = (b.y2 - b.y1) * k;
     g.strokeStyle = mau; g.strokeRect(x, y, w, h);
-    const nhan = (st.m.tenViet[ten] || ten) + " " + Math.round(b.s * 100) + "%";
+    const nhan = (st.m.tenViet[ten] || ten) + (b.dd ? "" : " " + Math.round(b.s * 100) + "%");
     const tw = g.measureText(nhan).width + 8 * dpr;
     g.fillStyle = mau; g.fillRect(x, Math.max(0, y - 16 * dpr), tw, 16 * dpr);
     g.fillStyle = "#111"; g.fillText(nhan, x + 4 * dpr, Math.max(0, y - 16 * dpr) + 2 * dpr);
@@ -1889,6 +1920,7 @@ async function batDauLive(nut) {
   }
   hop.innerHTML = '<div class="vd-live"><video src="' + url + '" controls playsinline muted></video><canvas></canvas></div>' +
     '<div class="vd-trang" aria-live="polite">Bấm ▶ trên video để chạy.</div><div class="chips vd-chip"></div>';
+  const huong = huongNhanVideo(VIDEO_DATA[id]);
   const st = { m, v: hop.querySelector("video"), cv: hop.querySelector("canvas"), trang: hop.querySelector(".vd-trang"),
     chip: hop.querySelector(".vd-chip"), loc: new Set(), lastT: -1, dangChay: false, tocDo: 0 };
   st.chip.addEventListener("click", (e) => {
@@ -1904,7 +1936,7 @@ async function batDauLive(nut) {
       st.dangChay = true;
       const t0 = performance.now(), t = st.v.currentTime;
       try {
-        const ds = await yoloKhung(m, st.v);
+        const ds = await yoloKhung(m, st.v, huong);
         const dem = veKhungLive(st, ds);
         st.lastT = t;
         const ms = performance.now() - t0;
@@ -1930,7 +1962,8 @@ const MAU_LOP = ["#f0a952", "#5b8def", "#3ecf8e", "#e5484d", "#a78bfa", "#00c7be
 function htmlKhungMotKhung(v, i) {
   const f = v.frames[i];
   const src = v.thumbs && v.thumbs[i] ? "data:image/jpeg;base64," + v.thumbs[i] : "";
-  const khung = htmlKhungVatThe({ detections: f.detections, image_size: v.image_size, ten_viet: v.ten_viet }, src);
+  const khung = htmlKhungVatThe({ detections: f.detections, image_size: v.image_size, ten_viet: v.ten_viet,
+    detect_source: f.source === "vision" ? "gemini" : undefined }, src);
   return '<div class="vd-nhan">Khung lúc ' + giayVN(f.t) + "</div>" + (khung ||
     (src ? '<img src="' + src + '" alt="Khung lúc ' + giayVN(f.t) + '" style="max-width:100%;border-radius:10px">' : "") +
     '<div class="vd-nhan">Không phát hiện vật nào ở khung này.</div>');
@@ -1978,7 +2011,7 @@ function htmlVideo(e) {
   if (e.__videoUrl) VIDEO_URL[id] = e.__videoUrl;
   const phat = e.__videoUrl
     ? '<div data-vd-live><button type="button" class="vd-phat" data-vd-phat="' + id + '">▶ Phát video với ô nhận diện</button>' +
-      '<span class="vd-nhan"> YOLO chạy ngay trên máy bạn, ô vuông bám theo vật khi video chạy. Lần đầu tải khoảng 10MB.</span></div>'
+      '<span class="vd-nhan"> YOLO chạy ngay trên máy bạn, ô vuông bám theo vật khi video chạy (gần đúng, model nhỏ có thể sót vật). Số đếm chính xác nằm ở biểu đồ và danh sách khung bên dưới. Lần đầu tải khoảng 10MB.</span></div>'
     : '<div class="vd-nhan">Muốn xem video kèm ô nhận diện trực tiếp, hãy gửi lại video (video gốc không được lưu cùng lịch sử).</div>';
   return '<div class="panel" data-video="' + id + '"><h2>Video ' + (v.duration ? giayVN(v.duration) + " " : "") + "· đếm theo thời gian (" + n + " khung)</h2>" + phat +
     (nhomVd ? '<div class="nhom-tong"><span class="nhom-nhan">Nhiều nhất cùng lúc theo nhóm:</span>' + nhomVd + "</div>" : "") +

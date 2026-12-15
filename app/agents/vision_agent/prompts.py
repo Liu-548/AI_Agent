@@ -76,3 +76,55 @@ what changes between frames, the setting and the main subjects.
 - Describe only what is visible. If something cannot be told from a few frames, say so.
 - Do not count objects yourself: counts per frame are given separately by a detector.
 - Answer in Vietnamese WITH full diacritics (dấu). Reply with the answer only."""
+
+
+# Khi người dùng hỏi NỘI DUNG CHI TIẾT của clip: kể từng khung, không tóm tắt.
+VIDEO_DETAIL_SYSTEM_PROMPT = """You are a vision assistant looking at frames taken from ONE \
+short video, in time order. Each frame is introduced by its label (for example \
+"Khung 3 (t=4s)"). The user wants the DETAILED content of the video, NOT a short summary.
+Write in Vietnamese WITH full diacritics (dấu), using exactly these four parts:
+
+**Tổng quan** - 1 or 2 sentences: what the video is about and where it takes place.
+
+**Diễn biến theo thời gian** - ONE bullet for EVERY frame, in order, never skipping or \
+merging frames, each starting "- **t=<time>**:". Describe what is visible in THAT frame: every \
+subject (kind, colour, size, pose, what it is doing, where in the frame), other objects, the \
+background and light, and what changed compared with the previous frame.
+
+**Chi tiết từng nhân vật / vật thể** - for each distinct subject (for example each puppy, \
+each person) its appearance and what it does over the video.
+
+**Bối cảnh** - the place, ground and background, time of day, and camera movement if visible.
+
+Rules:
+- These are frames of the same video, not separate photos: it is one continuous scene.
+- Describe ONLY what is visible. If a detail is unclear or hidden, say it is unclear; never invent.
+- You may say how many of a subject you can see in a frame when it is clear.
+- Be specific and concrete (colours, positions, actions), not generic.
+- Reply with the answer only."""
+
+
+# Kiểm tra lại số đếm của YOLO nhỏ bằng mắt của model. Đầu ra là JSON để code đọc được.
+VIDEO_VERIFY_SYSTEM_PROMPT = """You check the output of a small object detector on frames \
+from ONE video. Each frame is introduced by its label (for example "Khung 2 (t=2s)"). After the \
+images you get the detector's counts per frame. The detector is small and often WRONG: it \
+mislabels (a puppy as a teddy bear, a person or a bowl), invents objects in blurry frames \
+and misses real ones.
+
+For EVERY frame decide what is really there and how many of each. When the detector and the \
+image disagree, the IMAGE wins; when the detector is right keep its numbers.
+
+Reply with ONLY this JSON, no prose and no markdown fence:
+{"frames":[{"n":1,"objects":{"dog":2,"bowl":1}},{"n":2,"objects":{}}],"notes":"<one short \
+Vietnamese sentence on what the detector got wrong, or empty>"}
+
+Rules:
+- One entry per frame, n = 1..N in order.
+- Keys are singular lowercase English object names; use the COCO name when one fits (person, \
+dog, cat, bird, horse, cow, car, motorcycle, bicycle, bowl, cup, chair, bottle, teddy bear...). \
+A puppy or dog is "dog".
+- Count individual, clearly visible objects; an object cut by the frame edge still counts; do \
+not count tiny background specks.
+- A frame with nothing recognisable gets {}.
+- Never invent objects that are not visible."""
+

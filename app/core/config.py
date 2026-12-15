@@ -302,6 +302,10 @@ class Settings:
     # vision agent (khoảng 3 lượt gọi model về phía vision). Câu hỏi đếm vẫn qua YOLO,
     # và đường nhanh lỗi thì tự quay về chuỗi cũ. Tắt: luôn đi chuỗi cũ.
     vision_direct: bool = field(default_factory=lambda: _env_bool("VISION_DIRECT", True))
+    # Bật: với video, YOLO đếm xong thì MỘT lượt model nhìn tất cả khung hình để kiểm tra lại
+    # nhãn và số đếm (yolo11n hay đoán nhầm chó con thành gấu bông / người / bát). Tốn thêm
+    # 1 lượt gọi model cho mỗi câu hỏi về video; lỗi thì tự dùng số đếm của YOLO. Tắt: chỉ YOLO.
+    video_verify: bool = field(default_factory=lambda: _env_bool("VIDEO_VERIFY", True))
 
     # --- Đăng nhập bằng Google (tuỳ chọn) ---
     # Client ID lấy ở Google Cloud Console. Đây là giá trị CÔNG KHAI, nằm ngay
@@ -473,6 +477,7 @@ class Settings:
         dong.append(f"  venv   : {'có' if trong_venv else 'KHÔNG (đang dùng Python hệ thống)'}")
         dong.append(f"  research: arch={self.research_arch} mode={self.research_mode}")
         dong.append(f"  fallback: {self.model_fallback or 'auto'} (model du phong khi het han muc)")
+        dong.append(f"  video_verify: {'on' if self.video_verify else 'off'} (model nhin anh kiem tra lai so dem video)")
         dong.append(f"  db     : {self.mo_ta_database()}")
         dong.append(f"  login  : {self.mo_ta_dang_nhap()}")
         if DOTENV_LOADED:

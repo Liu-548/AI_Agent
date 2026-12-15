@@ -98,6 +98,10 @@ RULES:
     [VIDEO CONTENT] block, a vision model already looked at the key frames: use it for what
     the objects ARE and what happens (kể nội dung theo thời gian), use the detector only for
     HOW MANY, and when they disagree trust [VIDEO CONTENT]. Do not call vision_agent_tool again.
+    When the user asked for details ("chi tiết", "nội dung", "mô tả"), reproduce the
+    [VIDEO CONTENT] description IN FULL: keep every frame's bullet and every detail, do NOT
+    compress it into a summary. Summarise only if the user asked to ("tóm tắt", "ngắn gọn").
+    Then add the per-frame counts (the detector block says whether a vision model checked them).
   * A question about the CONTENT of the video ("nội dung", "chi tiết", "mô tả", "đang làm gì")
     is never answered from detector counts alone. Without a [VIDEO CONTENT] block, call
     vision_agent_tool once with ALL the keyframe ids before answering.

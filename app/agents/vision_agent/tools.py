@@ -188,6 +188,7 @@ def tra_loi_nhieu_anh(
     so_dem: Optional[dict] = None,
     system_prompt: Optional[str] = None,
     tien_to: str = "Ảnh",
+    toi_da: int = SO_ANH_SO_SANH_TOI_DA,
 ) -> str:
     """MỘT lượt model nhìn 2-5 ảnh cùng lúc và trả lời câu hỏi so sánh.
 
@@ -201,7 +202,7 @@ def tra_loi_nhieu_anh(
     from langchain_core.messages import HumanMessage, SystemMessage
 
     noi_dung: list = [{"type": "text", "text": cau_hoi or "So sánh các ảnh này."}]
-    for nhan, ref in anh[:SO_ANH_SO_SANH_TOI_DA]:
+    for nhan, ref in anh[:toi_da]:
         b64, mime = encode_image(ref, get_mime_type=True)
         if not b64 or not mime:
             return tool_error("IMAGE_UNREADABLE", f"Không đọc được Ảnh {nhan} ({ref!r}).")
@@ -214,7 +215,7 @@ def tra_loi_nhieu_anh(
         dong = []
         for nhan, dem in so_dem.items():
             ta = ", ".join(f"{ten_viet(c)} {n}" for c, n in dem.items()) or "không phát hiện vật nào"
-            dong.append(f"- Ảnh {nhan}: {ta}")
+            dong.append(f"- {tien_to} {nhan}: {ta}")
         noi_dung.append({"type": "text", "text": "Object counts measured by the detector (YOLO):\n" + "\n".join(dong)})
 
     loi_dan = loi_dan_hien_tai()

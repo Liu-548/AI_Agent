@@ -263,19 +263,29 @@ SO_KHUNG_VIDEO_DAU = 901
 
 
 def xem_khung_video(query: str, ds_so: list, config: Optional[dict]):
-    """Nhóm C-7: một lượt model nhìn các khung chính của video, theo thứ tự thời gian."""
-    from app.agents.vision_agent.prompts import VIDEO_FRAMES_SYSTEM_PROMPT
-    from app.agents.vision_agent.tools import tra_loi_nhieu_anh
+    """Nhóm C-7: một lượt model nhìn TẤT CẢ khung của video, theo thứ tự thời gian.
 
-    giai = ((config or {}).get("configurable") or {}).get("image_resolver")
+    Mặc định kể CHI TIẾT từng khung (VIDEO_DETAIL_SYSTEM_PROMPT); chỉ khi người dùng xin
+    "tóm tắt / ngắn gọn" mới dùng bản ngắn. Giờ của từng khung (nếu api.py có đặt
+    `video_times`) được ghi vào nhãn khung để câu trả lời nêu đúng thời điểm.
+    """
+    from app.agents.vision_agent.prompts import VIDEO_DETAIL_SYSTEM_PROMPT, VIDEO_FRAMES_SYSTEM_PROMPT
+    from app.agents.vision_agent.tools import tra_loi_nhieu_anh
+    from app.agents.vision_agent.video import SO_KHUNG_TOI_DA, _giay, muon_ngan_gon
+
+    cfg = (config or {}).get("configurable") or {}
+    giai = cfg.get("image_resolver")
+    gio = cfg.get("video_times") or {}
     anh = []
     for i, so in enumerate(sorted(ds_so)):
         duong_dan = giai(so) if giai is not None else None
         if not duong_dan:
             return tool_error("IMAGE_NOT_IN_MEMORY", f"Video keyframe IMG{so} is not available."), {}
-        anh.append((i + 1, duong_dan))
+        t = gio.get(so)
+        anh.append((f"{i + 1} (t={_giay(float(t))})" if t is not None else i + 1, duong_dan))
+    prompt = VIDEO_FRAMES_SYSTEM_PROMPT if muon_ngan_gon(query) else VIDEO_DETAIL_SYSTEM_PROMPT
     tra_loi = tra_loi_nhieu_anh(
-        anh, query, system_prompt=VIDEO_FRAMES_SYSTEM_PROMPT, tien_to="Khung"
+        anh, query, system_prompt=prompt, tien_to="Khung", toi_da=SO_KHUNG_TOI_DA
     )
     return tra_loi, {}
 

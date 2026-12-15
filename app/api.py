@@ -1361,18 +1361,31 @@ def ask_supervisor(
             from app.agents.vision_agent.video import khoi_cho_supervisor, phan_tich_khung_hinh
 
             duong_dan_khung = [_save_upload(f) for f in khung_video]
-            ket_video = phan_tich_khung_hinh([str(p) for p in duong_dan_khung], thoi_diem_video, question)
+            ket_video = phan_tich_khung_hinh(
+                [str(p) for p in duong_dan_khung],
+                thoi_diem_video,
+                question,
+                # Model nhìn ảnh kiểm tra lại nhãn + số đếm của YOLO nhỏ (VIDEO_VERIFY).
+                xac_minh=(
+                    video.tao_xac_minh([str(p) for p in duong_dan_khung], thoi_diem_video)
+                    if settings.video_verify
+                    else None
+                ),
+            )
             message = f"{message}\n\n{khoi_cho_supervisor(ket_video, video_duration or (thoi_diem_video[-1] + 1))}"
             # Khung chinh (dau, giua, cuoi) cho vision_agent_tool neu cau hoi can NHIN (video ve
             # gi, mau gi...). So 901+ de khong trung so anh that trong bo nho hoi thoai.
             n = len(duong_dan_khung)
-            chon = sorted({0, n // 3, (2 * n) // 3, n - 1})
+            chon = list(range(n))  # TẤT CẢ khung (tối đa 8): kể chi tiết cần thấy hết, không bỏ khung
             anh_kf = {901 + i: str(duong_dan_khung[j]) for i, j in enumerate(chon)}
             if bo_giai is None:
                 bo_giai = image_memory.BoGiaiAnh(None, [], UPLOAD_DIR, anh_moi=anh_kf)
                 run_config["configurable"]["image_resolver"] = bo_giai
             else:
                 bo_giai.anh_moi.update(anh_kf)
+            run_config["configurable"]["video_times"] = {
+                so: float(thoi_diem_video[j]) for so, j in zip(anh_kf, chon)
+            }
             message += "\nVideo keyframes: " + ", ".join(
                 f"IMG{so} (t={thoi_diem_video[j]:g}s)" for so, j in zip(anh_kf, chon)
             ) + " (frames of the video above, NOT separate photos)"
@@ -1392,8 +1405,10 @@ def ask_supervisor(
                         "\n[VIDEO CONTENT - what a vision model SAW in the key frames above]\n"
                         f"{mo_ta_video}\n"
                         "This description is already done: do NOT call vision_agent_tool for the video again. "
-                        "Use it for WHAT the objects are and what happens; use the detector block only "
-                        "for HOW MANY per frame. If they disagree about an object, trust this description.\n"
+                        "Reproduce it IN FULL and keep every frame's details (the user asked for details): "
+                        "do NOT shorten it into a summary unless the user asked for a summary. Then add the "
+                        "per-frame counts. If the description and the counts disagree about an object, "
+                        "trust the description.\n"
                         "[END VIDEO CONTENT]"
                     )
 

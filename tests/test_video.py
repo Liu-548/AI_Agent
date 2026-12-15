@@ -116,7 +116,7 @@ def test_api_video_12_giay_duoc_nhan(he, monkeypatch):  # noqa: F811
 
 def test_xem_khung_video_mot_luot(monkeypatch, tmp_path):
     import app.agents.supervisor.tools as sup
-    from app.agents.vision_agent.prompts import VIDEO_FRAMES_SYSTEM_PROMPT
+    from app.agents.vision_agent.prompts import VIDEO_DETAIL_SYSTEM_PROMPT
 
     goi = []
 
@@ -137,7 +137,7 @@ def test_xem_khung_video_mot_luot(monkeypatch, tmp_path):
         config={"configurable": {"image_resolver": lambda so: anh.get(int(so))}},
     )
     assert tin.content == "Một con chó chạy qua sân."
-    assert len(goi) == 1 and goi[0][0].content.startswith(VIDEO_FRAMES_SYSTEM_PROMPT)
+    assert len(goi) == 1 and goi[0][0].content.startswith(VIDEO_DETAIL_SYSTEM_PROMPT)  # mặc định: kể chi tiết
     nhan = [p["text"] for p in goi[0][1].content if p.get("type") == "text"]
     assert "Khung 1:" in nhan and "Khung 3:" in nhan
 
@@ -182,7 +182,7 @@ def test_nhan_de_nham_do_tin_cay_thap_doi_sang_nhan_chu_dao():
     ]
     ket = phan_tich_khung_hinh(["a", "b", "c", "d"], [0, 1, 2, 3], "", detector=_kich_ban(ds))
     assert [f["counting"] for f in ket["frames"]] == [{"dog": 1}] * 4
-    assert ket["corrections"] == {"dominant": "dog", "relabeled": 1}
+    assert ket["corrections"]["dominant"] == "dog" and ket["corrections"]["relabeled"] == 1
     assert "teddy bear" not in ket["classes"]
 
 
@@ -251,3 +251,143 @@ def test_api_model_nhin_loi_thi_van_tra_loi_tu_yolo(he, monkeypatch):  # noqa: F
     r = _gui_video(he, cau_hoi="Mô tả clip này")
     assert r.status_code == 200, r.text
     assert "[VIDEO CONTENT" not in he.model.tin_nguoi_dung_cuoi and "[VIDEO]" in he.model.tin_nguoi_dung_cuoi
+
+
+def _goi_xem_khung(monkeypatch, tmp_path, query, times=None):
+    import app.agents.supervisor.tools as sup
+
+    goi = []
+
+    class _Llm:
+        def invoke(self, m):
+            goi.append(m)
+            return AIMessage(content="ok")
+
+    monkeypatch.setattr("app.core.llm.get_llm", lambda role, *a, **k: _Llm())
+    anh = {}
+    for so in range(901, 909):  # 8 khung: phải nhìn đủ, không bị cắt còn 5
+        p = tmp_path / f"{so}.jpg"
+        Image.new("RGB", (8, 8)).save(p)
+        anh[so] = str(p)
+    cfg = {"image_resolver": lambda so: anh.get(int(so))}
+    if times:
+        cfg["video_times"] = {so: t for so, t in zip(sorted(anh), times)}
+    sup.xem_khung_video(query, sorted(anh), {"configurable": cfg})
+    return goi[0]
+
+
+def test_xem_khung_video_nhin_du_8_khung_va_ghi_gio(monkeypatch, tmp_path):
+    m = _goi_xem_khung(monkeypatch, tmp_path, "Nội dung chi tiết về clip", times=[0, 2, 4, 6, 8.1, 10.1, 12.1, 14.1])
+    nhan = [p["text"] for p in m[1].content if p.get("type") == "text"]
+    assert "Khung 8 (t=14,1s):" in nhan and "Khung 5 (t=8,1s):" in nhan
+    assert sum(1 for p in m[1].content if p.get("type") == "image_url") == 8
+
+
+def test_xin_tom_tat_thi_dung_ban_ngan(monkeypatch, tmp_path):
+    from app.agents.vision_agent.prompts import VIDEO_DETAIL_SYSTEM_PROMPT, VIDEO_FRAMES_SYSTEM_PROMPT
+
+    ngan = _goi_xem_khung(monkeypatch, tmp_path, "Tóm tắt clip này ngắn gọn thôi")
+    assert ngan[0].content.startswith(VIDEO_FRAMES_SYSTEM_PROMPT)
+    chi_tiet = _goi_xem_khung(monkeypatch, tmp_path, "Nội dung chi tiết về clip")
+    assert chi_tiet[0].content.startswith(VIDEO_DETAIL_SYSTEM_PROMPT)
+
+
+# --- Model nhìn ảnh kiểm tra lại số đếm của YOLO ----------------------------------------
+def test_doc_xac_minh_json_dung_va_sai():
+    from app.agents.vision_agent.video import doc_xac_minh
+
+    ok = doc_xac_minh(
+        'Đây: {"frames":[{"n":1,"objects":{"Dog":2}},{"n":2,"objects":{}}],"notes":"gấu bông là chó"}', 2
+    )
+    assert ok == ([{"dog": 2}, {}], "gấu bông là chó")
+    assert doc_xac_minh("khong co json", 2) is None
+    assert doc_xac_minh('{"frames":[{"n":1,"objects":{"dog":2}}]}', 2) is None  # thiếu khung 2
+    assert doc_xac_minh('{"frames":[{"n":1,"objects":{"dog":999}}]}', 1) is None  # số vô lý
+    assert doc_xac_minh('{"frames":[{"n":1,"objects":{"dog":"hai"}}]}', 1) is None
+
+
+def test_ap_dung_dem_doi_nhan_hop_thua_va_giu_hop_dung():
+    from app.agents.vision_agent.video import ap_dung_dem
+
+    kq = {
+        "counting": {"teddy bear": 1, "person": 1},
+        "detections": [
+            {"class": "teddy bear", "confidence": 0.4, "bbox": [1, 1, 5, 5]},
+            {"class": "person", "confidence": 0.9, "bbox": [6, 6, 9, 9]},
+        ],
+    }
+    moi = ap_dung_dem(kq, {"dog": 1, "person": 1})
+    assert moi["counting"] == {"dog": 1, "person": 1}
+    lop = sorted(d["class"] for d in moi["detections"])
+    assert lop == ["dog", "person"]
+    chu = next(d for d in moi["detections"] if d["class"] == "dog")
+    assert chu["relabeled_from"] == "teddy bear" and chu["bbox"] == [1, 1, 5, 5]
+    # lớp YOLO bỏ sót chỉ có số đếm, không có hộp; hộp thừa không có chỗ đổi thì bỏ
+    them = ap_dung_dem(kq, {"person": 1, "dog": 2})
+    assert them["counting"]["dog"] == 2 and len(them["detections"]) == 2
+    bot = ap_dung_dem(kq, {"person": 1})
+    assert bot["counting"] == {"person": 1} and [d["class"] for d in bot["detections"]] == ["person"]
+
+
+def test_phan_tich_voi_xac_minh_thay_so_dem_va_bo_danh_dau_khong_chac():
+    ds = [
+        [("teddy bear", 0.45, (1, 1, 5, 5))],
+        [("person", 0.4, (1, 1, 5, 5)), ("dog", 0.9, (6, 6, 9, 9))],
+    ]
+    ket = phan_tich_khung_hinh(
+        ["a", "b"], [0, 1], "", detector=_kich_ban(ds),
+        xac_minh=lambda da_sua, ds_t: ([{"dog": 2}, {"dog": 2}], "gấu bông và người đều là chó con"),
+    )
+    assert [f["counting"] for f in ket["frames"]] == [{"dog": 2}, {"dog": 2}]
+    assert all(f["uncertain"] == {} for f in ket["frames"])
+    assert ket["corrections"]["verified"] is True
+    tin = khoi_cho_supervisor(ket, 2.0)
+    assert "CHECKED by a vision model" in tin and "gấu bông và người đều là chó con" in tin
+
+
+def test_xac_minh_that_bai_thi_dung_so_dem_yolo():
+    ds = [[("dog", 0.9, (1, 1, 5, 5))]]
+    ket = phan_tich_khung_hinh(["a"], [0], "", detector=_kich_ban(ds), xac_minh=lambda *_: None)
+    assert ket["frames"][0]["counting"] == {"dog": 1} and ket["corrections"]["verified"] is False
+
+
+def test_tao_xac_minh_goi_model_mot_luot_voi_so_dem_yolo(monkeypatch, tmp_path):
+    from app.agents.vision_agent.video import tao_xac_minh
+
+    goi = []
+
+    class _Llm:
+        def invoke(self, m):
+            goi.append(m)
+            return AIMessage(content='{"frames":[{"n":1,"objects":{"dog":2}},{"n":2,"objects":{"dog":1}}],"notes":""}')
+
+    duong = []
+    for i in range(2):
+        p = tmp_path / f"{i}.jpg"
+        Image.new("RGB", (8, 8)).save(p)
+        duong.append(str(p))
+    da_sua = [{"counting": {"teddy bear": 1}, "detections": []}, {"counting": {}, "detections": []}]
+    kq = tao_xac_minh(duong, [0, 2], vision_llm=_Llm())(da_sua, [0.0, 2.0])
+    assert kq == ([{"dog": 2}, {"dog": 1}], "")
+    assert len(goi) == 1
+    chu = [p["text"] for p in goi[0][1].content if p.get("type") == "text"]
+    assert "Khung 2 (t=2s):" in chu and any("Khung 1 (t=0s): gấu bông 1" in c for c in chu)
+
+
+def test_api_xac_minh_bat_thi_supervisor_nhan_so_dem_da_sua(he, monkeypatch):  # noqa: F811
+    from dataclasses import replace
+
+    import app.api as api
+
+    monkeypatch.setattr(api, "settings", replace(api.settings, video_verify=True))
+    monkeypatch.setattr("app.agents.vision_agent.tools.default_detector", _detector_theo_thu_tu())
+    monkeypatch.setattr(
+        "app.agents.vision_agent.video.tao_xac_minh",
+        lambda duong, ds_t: (lambda da_sua, t: ([{"dog": 2}] * len(da_sua), "mọi vật đều là chó con")),
+    )
+    he.model.kich_ban(AIMessage(content="ok"))
+    r = _gui_video(he)
+    assert r.status_code == 200, r.text
+    tin = he.model.tin_nguoi_dung_cuoi
+    assert "t=2s: chó 2" in tin and "CHECKED by a vision model" in tin
+    assert r.json()["video"]["classes"]["dog"]["max"] == 2

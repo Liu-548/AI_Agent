@@ -57,6 +57,7 @@ APP_ENV_VARS = (
     "IMAGE_PROFILE_LLM",
     "VISION_TOPICS",
     "VISION_DIRECT",
+    "VIDEO_VERIFY",
     "MODEL_FALLBACK",
     "MODEL_SUPERVISOR_FALLBACKS",
     "MODEL_RESEARCH_FALLBACKS",
@@ -87,3 +88,4 @@ _xoa_bien_moi_truong_cua_du_an()
 # Test cũ kiểm tra đúng client gốc (ChatOpenAI / ChatGoogleGenerativeAI) mà get_llm
 # trả về -> tắt lớp model dự phòng. Test của lớp dự phòng tự bật lại bằng monkeypatch.
 os.environ["MODEL_FALLBACK"] = "off"
+os.environ["VIDEO_VERIFY"] = "off"  # test video tự bật lại khi cần

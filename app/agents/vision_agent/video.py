@@ -17,6 +17,8 @@ Lưu ý quan trọng khi diễn giải: đếm theo KHUNG, không theo dõi từ
 
 from __future__ import annotations
 
+import json
+import logging
 import re
 from typing import Callable, Dict, List, Optional
 
@@ -111,6 +113,118 @@ def so_khong_chac(detections: List[dict]) -> Dict[str, int]:
     return dem
 
 
+# --- Kiểm tra lại số đếm bằng model nhìn ảnh -------------------------------------------
+# YOLO nhỏ vẫn có thể sai kể cả sau khi lọc ở trên (không có "nhãn chủ đạo" nào để dựa
+# vào). Nên với video, MỘT lượt model nhìn tất cả khung cùng số đếm của YOLO và sửa lại:
+# model giỏi gọi TÊN vật (chó con, bát), YOLO giỏi cho KHUNG vật. Khi hai bên khác nhau,
+# ảnh thắng. Lỗi model / trả JSON hỏng -> bỏ qua, dùng số đếm của YOLO như cũ.
+SO_VAT_TOI_DA_MOI_KHUNG = 40
+log = logging.getLogger(__name__)
+
+
+def doc_xac_minh(text: str, so_khung: int) -> Optional[tuple]:
+    """Đọc JSON model trả về -> ([{lớp: số}, ...] đúng `so_khung` phần tử, ghi chú) hoặc None."""
+    if not text:
+        return None
+    khop = re.search(r"\{.*\}", text, re.S)
+    if not khop:
+        return None
+    try:
+        data = json.loads(khop.group(0))
+        mang = data["frames"]
+    except (ValueError, KeyError, TypeError):
+        return None
+    if not isinstance(mang, list):
+        return None
+    theo_so: Dict[int, Dict[str, int]] = {}
+    for muc in mang:
+        try:
+            n = int(muc["n"])
+            vat = muc.get("objects") or {}
+        except (KeyError, TypeError, ValueError, AttributeError):
+            return None
+        if not isinstance(vat, dict):
+            return None
+        dem: Dict[str, int] = {}
+        for ten, k in vat.items():
+            ten = str(ten).strip().lower()
+            try:
+                k = int(k)
+            except (TypeError, ValueError):
+                return None
+            if not ten or len(ten) > 30 or k < 0 or k > SO_VAT_TOI_DA_MOI_KHUNG:
+                return None
+            if k:
+                dem[ten] = k
+        theo_so[n] = dem
+    if any(i not in theo_so for i in range(1, so_khung + 1)):
+        return None
+    ghi_chu = data.get("notes")
+    return [theo_so[i] for i in range(1, so_khung + 1)], (ghi_chu if isinstance(ghi_chu, str) else "")
+
+
+def ap_dung_dem(kq: dict, dem_moi: Dict[str, int]) -> dict:
+    """Đưa số đếm đã kiểm tra vào một khung: số đếm = `dem_moi`, các khung vẽ cho khớp.
+
+    Hộp của lớp đúng được giữ (ưu tiên độ tin cậy cao). Hộp thừa được đổi nhãn sang lớp mà
+    model thấy nhưng YOLO thiếu (vd hộp "gấu bông" thật ra là chó). Hộp còn thừa thì bỏ; lớp
+    YOLO bỏ sót thì chỉ có số đếm, không có hộp.
+    """
+    dets = sorted(kq["detections"], key=lambda d: d.get("confidence", 0), reverse=True)
+    giu: List[dict] = []
+    thua: List[dict] = []
+    da_giu: Dict[str, int] = {}
+    for d in dets:
+        c = d["class"]
+        if da_giu.get(c, 0) < dem_moi.get(c, 0):
+            giu.append(d)
+            da_giu[c] = da_giu.get(c, 0) + 1
+        else:
+            thua.append(d)
+    thieu = {c: n - da_giu.get(c, 0) for c, n in dem_moi.items() if n > da_giu.get(c, 0)}
+    for d in thua:
+        dich = next((c for c, n in thieu.items() if n > 0), None)
+        if dich is None:
+            break
+        d = dict(d)
+        d["relabeled_from"] = d["class"]
+        d["class"] = dich
+        thieu[dich] -= 1
+        giu.append(d)
+    return {"counting": dict(dem_moi), "detections": giu}
+
+
+def tao_xac_minh(duong_dan: List[str], thoi_diem: List[float], vision_llm=None) -> Callable:
+    """Hàm kiểm tra cho phan_tich_khung_hinh(xac_minh=...): (kết quả YOLO, thời điểm) -> đếm mới / None."""
+
+    def _chay(da_sua: List[dict], ds_t: List[float]) -> Optional[tuple]:
+        from app.agents.vision_agent.prompts import VIDEO_VERIFY_SYSTEM_PROMPT
+        from app.agents.vision_agent.tools import tra_loi_nhieu_anh
+
+        n = len(da_sua)
+        anh = [(f"{i + 1} (t={_giay(t)})", p) for i, (p, t) in enumerate(zip(duong_dan[:n], ds_t))]
+        so_dem = {nhan: kq["counting"] for (nhan, _), kq in zip(anh, da_sua)}
+        try:
+            text = tra_loi_nhieu_anh(
+                anh,
+                "Check the detector's counts for each frame and reply with the JSON only.",
+                vision_llm=vision_llm,
+                so_dem=so_dem,
+                system_prompt=VIDEO_VERIFY_SYSTEM_PROMPT,
+                tien_to="Khung",
+                toi_da=SO_KHUNG_TOI_DA,
+            )
+        except Exception:  # noqa: BLE001 - không để lỗi model làm hỏng cả lượt hỏi
+            log.exception("video: kiểm tra lại số đếm bằng model thất bại")
+            return None
+        if str(text).lstrip().startswith("ERROR"):
+            log.warning("video: model kiểm tra trả lỗi: %s", str(text)[:200])
+            return None
+        return doc_xac_minh(text, n)
+
+    return _chay
+
+
 # Câu hỏi muốn BIẾT NỘI DUNG video (cảnh gì, đang làm gì, màu gì...) chứ không chỉ đếm.
 # Với câu này phải có model NHÌN khung hình: YOLO chỉ cho tên lớp và số đếm, không kể được
 # nội dung, và có thể đoán nhầm lớp. Viết KHÔNG DẤU vì so khớp sau khi bỏ dấu.
@@ -126,6 +240,14 @@ def la_cau_hoi_noi_dung(cau_hoi: str) -> bool:
     return bool(_NOI_DUNG_RE.search(khong_dau(cau_hoi or "")))
 
 
+_NGAN_GON_RE = re.compile(r"\b(?:tom tat|ngan gon|vai cau|mot cau|1 cau|summary|summarize|briefly)\b")
+
+
+def muon_ngan_gon(cau_hoi: str) -> bool:
+    """Người dùng CHỈ muốn bản tóm tắt (còn lại coi là muốn kể chi tiết từng khung)."""
+    return bool(_NGAN_GON_RE.search(khong_dau(cau_hoi or "")))
+
+
 def _giay(t: float) -> str:
     """2.1 -> "2,1s"; 3.0 -> "3s" (dấu phẩy thập phân kiểu Việt)."""
     return f"{t:.1f}".rstrip("0").rstrip(".").replace(".", ",") + "s"
@@ -136,6 +258,7 @@ def phan_tich_khung_hinh(
     thoi_diem: List[float],
     cau_hoi: str = "",
     detector: Optional[Callable] = None,
+    xac_minh: Optional[Callable] = None,
 ) -> dict:
     """YOLO từng khung -> {"frames": [...], "classes": {...}, "summary": "..."}.
 
@@ -152,13 +275,23 @@ def phan_tich_khung_hinh(
     da_sua, ghi_chu = loc_va_sua_nhan(
         [parse_yolo_results(chay(p)) for p in duong_dan[:SO_KHUNG_TOI_DA]]
     )
+    ghi_chu["verified"] = False
+    if xac_minh is not None:
+        # Model nhìn ảnh kiểm tra lại (chạy trên kết quả CHƯA lọc theo câu hỏi).
+        ket_xm = xac_minh(da_sua, ds_t)
+        if ket_xm:
+            dem_moi, nhan_xet = ket_xm
+            da_sua = [ap_dung_dem(kq, dem) for kq, dem in zip(da_sua, dem_moi)]
+            ghi_chu["verified"] = True
+            ghi_chu["notes"] = nhan_xet
     for t, kq0 in zip(ds_t, da_sua):
         kq = loc_theo_lop(kq0, loai)
         frames.append({
             "t": round(t, 2),
             "counting": kq["counting"],
             "detections": kq["detections"],
-            "uncertain": so_khong_chac(kq["detections"]),
+            # đã được model kiểm tra thì không còn "không chắc" theo độ tin cậy của YOLO
+            "uncertain": {} if ghi_chu["verified"] else so_khong_chac(kq["detections"]),
         })
 
     cac_lop = sorted({c for f in frames for c in f["counting"]})
@@ -267,12 +400,21 @@ def khoi_cho_supervisor(ket: dict, thoi_luong: float) -> str:
         ket["summary"],
         "Counts are PER FRAME, not tracked individuals: say 'nhiều nhất N cùng lúc', never claim "
         "a total number of different individuals in the whole video.",
-        "The detector is a small model and can mislabel blurry frames (a puppy as a teddy bear "
-        "or a person). Items marked 'không chắc' are low-confidence guesses: do not state them as "
-        "fact. If a vision description of the frames is available, trust IT for what the "
-        "objects are and use the detector only for how many.",
     ]
     ghi = ket.get("corrections") or {}
+    if ghi.get("verified"):
+        dong.append(
+            "These per-frame counts were CHECKED by a vision model looking at the frames, so the "
+            "object names and numbers above are reliable."
+            + (f" Detector errors it fixed: {ghi['notes']}" if ghi.get("notes") else "")
+        )
+    else:
+        dong.append(
+            "The detector is a small model and can mislabel blurry frames (a puppy as a teddy bear "
+            "or a person). Items marked 'không chắc' are low-confidence guesses: do not state them as "
+            "fact. If a vision description of the frames is available, trust IT for what the "
+            "objects are and use the detector only for how many."
+        )
     if ghi.get("relabeled"):
         dong.append(
             f"Note: {ghi['relabeled']} low-confidence detection(s) were relabeled "

@@ -135,9 +135,24 @@ def _doc_json_xac_minh(text: str) -> Optional[dict]:
     return data if isinstance(data, dict) and isinstance(data.get("frames"), list) else None
 
 
+# Model hay viết "puppy", "girl"... dù đã dặn dùng tên COCO: gom về đúng lớp COCO để biểu đồ,
+# tên tiếng Việt và ô nhận diện trên trình duyệt (so khớp theo tên lớp) đều khớp.
+_DONG_NGHIA_LOP = {
+    "puppy": "dog", "puppies": "dog", "pup": "dog", "doggy": "dog", "dogs": "dog", "canine": "dog",
+    "kitten": "cat", "kitty": "cat", "cats": "cat",
+    "girl": "person", "boy": "person", "child": "person", "kid": "person", "baby": "person",
+    "toddler": "person", "man": "person", "woman": "person", "human": "person", "people": "person",
+    "persons": "person", "lady": "person", "adult": "person",
+    "plush": "teddy bear", "stuffed toy": "teddy bear", "teddy": "teddy bear",
+    "plastic basin": "bowl", "basin": "bowl", "dish": "bowl",
+}
+
+
 def _ten_lop(ten) -> Optional[str]:
     ten = str(ten).strip().lower()
-    return ten if ten and len(ten) <= 30 else None
+    if not ten or len(ten) > 30:
+        return None
+    return _DONG_NGHIA_LOP.get(ten, ten)
 
 
 def doc_xac_minh(text: str, so_khung: int) -> Optional[tuple]:
@@ -354,6 +369,7 @@ def phan_tich_khung_hinh(
     )
     ghi_chu["verified"] = False
     if xac_minh is not None:
+        log.info("video: kiem tra lai bang model nhin anh (%d khung)", len(da_sua))
         # Model nhìn ảnh kiểm tra lại (chạy trên kết quả CHƯA lọc theo câu hỏi).
         ket_xm = xac_minh(da_sua, ds_t)
         if ket_xm:
@@ -369,6 +385,8 @@ def phan_tich_khung_hinh(
             da_sua = moi
             ghi_chu["verified"] = True
             ghi_chu["notes"] = nhan_xet
+        else:
+            log.warning("video: model nhin anh KHONG kiem tra lai duoc -> dung nhan YOLO (co the sai)")
     for t, kq0 in zip(ds_t, da_sua):
         kq = loc_theo_lop(kq0, loai)
         frames.append({

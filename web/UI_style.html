@@ -1821,7 +1821,7 @@ function napYoloWeb(baoTien) {
       const cv = document.createElement("canvas"); cv.width = S; cv.height = S;
       const names = info.names;
       return { session, S, cv, ctx: cv.getContext("2d", { willReadFrequently: true }), buf: new Float32Array(3 * S * S),
-        names, tenViet: info.ten_viet || {}, conf: Math.max(0.3, info.conf || 0.25), iou: info.iou || 0.45,
+        names, tenViet: Object.assign({ __dv: "động vật" }, info.ten_viet || {}), conf: Math.max(0.3, info.conf || 0.25), iou: info.iou || 0.45,
         laNhom: Array.from(names, (n) => NHOM_DE_NHAM.includes(n)) };
     })();
     yoloWeb.catch(() => { yoloWeb = null; });
@@ -1863,7 +1863,7 @@ async function yoloKhung(m, v, huong) {
       if (sc > tot) { tot = sc; lop = c - 4; }
       if (m.laNhom[c - 4] && sc > nhom) nhom = sc;
     }
-    let daDoi = false;
+    let daDoi = false, gen = false;
     if (idChuDao >= 0 && nhom >= NGUONG_NHOM && (lop < 0 || m.laNhom[lop] || tot < m.conf)) {
       /* Day la mot con vat: server (model nhin anh) cho biet video co "chuDao" -> goi dung ten,
          va chap nhan diem thap hon vi chó con hay bi YOLO cham diem thap. */
@@ -1873,9 +1873,12 @@ async function yoloKhung(m, v, huong) {
       if (tot < m.conf) continue;
       /* Lop khong co trong danh sach vat that cua video (vd chim, gau bong, bat): bo neu khong that chac. */
       if (huong && huong.daKiemTra && !huong.lopThat.has(m.names[lop]) && tot < NGUONG_GIU_LOP_LA) continue;
+      /* Chua biet video co con vat gi (chua co buoc kiem tra): ten cu the cua thu cung / thu bong
+         tu YOLO nho hay SAI (chim, gau bong...), nen chi ghi chung "dong vat" thay vi doan sai. */
+      if (m.laNhom[lop] && !(huong && huong.lopThat.has(m.names[lop]))) gen = true;
     }
     const cx = x[j], cy = x[N + j], w = x[2 * N + j], h = x[3 * N + j];
-    ds.push({ c: lop, s: tot, dd: daDoi, x1: (cx - w / 2 - dx) / tl, y1: (cy - h / 2 - dy) / tl, x2: (cx + w / 2 - dx) / tl, y2: (cy + h / 2 - dy) / tl });
+    ds.push({ c: lop, s: tot, dd: daDoi, gen, x1: (cx - w / 2 - dx) / tl, y1: (cy - h / 2 - dy) / tl, x2: (cx + w / 2 - dx) / tl, y2: (cy + h / 2 - dy) / tl });
   }
   return nmsLop(ds, m.iou);
 }
@@ -1892,13 +1895,13 @@ function veKhungLive(st, ds) {
   g.lineWidth = 2 * dpr; g.font = (11 * dpr) + "px Inter, sans-serif"; g.textBaseline = "top";
   const dem = {};
   ds.forEach((b) => {
-    const ten = st.m.names[b.c];
+    const ten = b.gen ? "__dv" : st.m.names[b.c];
     dem[ten] = (dem[ten] || 0) + 1;
     if (st.loc.size && !st.loc.has(ten)) return;
     const mau = MAU_LOP[b.c % MAU_LOP.length];
     const x = ox + b.x1 * k, y = oy + b.y1 * k, w = (b.x2 - b.x1) * k, h = (b.y2 - b.y1) * k;
     g.strokeStyle = mau; g.strokeRect(x, y, w, h);
-    const nhan = (st.m.tenViet[ten] || ten) + (b.dd ? "" : " " + Math.round(b.s * 100) + "%");
+    const nhan = (st.m.tenViet[ten] || ten) + (b.dd || b.gen ? "" : " " + Math.round(b.s * 100) + "%");
     const tw = g.measureText(nhan).width + 8 * dpr;
     g.fillStyle = mau; g.fillRect(x, Math.max(0, y - 16 * dpr), tw, 16 * dpr);
     g.fillStyle = "#111"; g.fillText(nhan, x + 4 * dpr, Math.max(0, y - 16 * dpr) + 2 * dpr);
@@ -2017,6 +2020,9 @@ function htmlVideo(e) {
     (nhomVd ? '<div class="nhom-tong"><span class="nhom-nhan">Nhiều nhất cùng lúc theo nhóm:</span>' + nhomVd + "</div>" : "") +
     (lop.length ? '<svg class="vd-bieu" viewBox="0 0 ' + W + " " + H + '" role="img" aria-label="Số vật thể theo thời gian">' + svg + "</svg>" +
       '<div class="chips">' + chuGiai + "</div>" : "") +
+    (v.verified
+      ? '<div class="vd-nhan">Đã kiểm tra lại bằng mô hình nhìn ảnh' + (v.notes ? ": " + escapeHtml(v.notes) : ".") + "</div>"
+      : '<div class="vd-nhan" style="color:#e5a14b">Chưa kiểm tra lại bằng mô hình nhìn ảnh (hết hạn mức Gemini, lỗi model, đã tắt VIDEO_VERIFY, hoặc kết quả này tạo bằng bản cũ): tên vật chỉ từ YOLO nhỏ nên có thể sai.</div>') +
     '<div class="vd-tt">' + escapeHtml(v.summary || "") + "</div>" +
     '<div class="vd-ds">' + day + '</div><div data-vd-xem>' + htmlKhungMotKhung(v, tot) + "</div>" +
     '<div class="vd-nhan">Đếm theo từng khung hình (khoảng ' + giayVN((v.duration || n) / n) + ' một khung), không theo dõi từng cá thể: "nhiều nhất N" là số cùng lúc; vật xuất hiện chớp nhoáng giữa hai khung có thể bị sót.</div></div>';

@@ -434,3 +434,10 @@ def test_phan_tich_dung_hop_cua_model_thay_hop_yolo_sai():
     f = ket["frames"][0]
     assert f["counting"] == {"dog": 3} and f["source"] == "vision" and len(f["detections"]) == 3
     assert "bird" not in ket["classes"] and ket["classes"]["dog"]["max"] == 3
+
+
+def test_ten_dong_nghia_duoc_gom_ve_lop_coco():
+    from app.agents.vision_agent.video import doc_xac_minh
+
+    txt = '{"frames":[{"n":1,"objects":[{"label":"Puppy","box_2d":[0,0,10,10]},{"label":"girl","box_2d":[0,0,10,10]}]}]}'
+    assert doc_xac_minh(txt, 1)[0] == [{"dog": 1, "person": 1}]

@@ -184,12 +184,6 @@ class Settings:
     # Vai trò thứ SÁU: 10 agent chủ đề bên trong research lead + bước write của tìm
     # kiếm chuyên sâu. Để trống -> model pool chọn theo loại việc "tong_hop".
     model_research_topic: str = field(default_factory=lambda: _env("MODEL_RESEARCH_TOPIC"))
-    # Model dự phòng khi model chính hết hạn mức (xem app/core/fallback.py):
-    #   auto (mặc định) -> tự mượn model của các vai trò cùng loại (chữ / ảnh)
-    #   off             -> tắt, lỗi hết lượt báo ra như cũ
-    #   "groq:a,google:b" -> danh sách dự phòng dùng chung cho mọi vai trò
-    # Riêng một vai trò: MODEL_<VAI_TRO>_FALLBACKS, vd MODEL_RESEARCH_TOPIC_FALLBACKS.
-    model_fallback: str = field(default_factory=lambda: _env("MODEL_FALLBACK", "auto"))
     temperature: float = 0.0
 
     # --- Research tools ---
@@ -238,7 +232,7 @@ class Settings:
     # đặt đúng tên miền, vd https://visual-agentic-ai.onrender.com
     cors_origins: str = field(default_factory=lambda: _env("CORS_ORIGINS", "*"))
     # Model pool: tắt (false) thì mỗi vai trò chỉ dùng model đứng đầu, không tự chuyển.
-    model_fallback: bool = field(default_factory=lambda: _env_bool("MODEL_FALLBACK", True))
+    model_fallback: bool = field(default_factory=lambda: _env("MODEL_FALLBACK", "auto").lower() in ("auto", "1", "true", "yes", "y", "on"))
     # Đường dẫn danh mục model khác (mặc định app/core/model_catalog.json).
     model_catalog: str = field(default_factory=lambda: _env("MODEL_CATALOG"))
     # Giây chờ tối đa một lượt gọi model trước khi coi là treo và chuyển model khác.
@@ -538,7 +532,6 @@ class Settings:
         trong_venv = sys.prefix != getattr(sys, "base_prefix", sys.prefix)
         dong.append(f"  venv   : {'có' if trong_venv else 'KHÔNG (đang dùng Python hệ thống)'}")
         dong.append(f"  research: arch={self.research_arch} mode={self.research_mode}")
-        dong.append(f"  fallback: {self.model_fallback or 'auto'} (model du phong khi het han muc)")
         dong.append(f"  video_verify: {'on' if self.video_verify else 'off'} (model nhin anh kiem tra lai so dem video)")
         dong.append(f"  db     : {self.mo_ta_database()}")
         dong.append(f"  login  : {self.mo_ta_dang_nhap()}")

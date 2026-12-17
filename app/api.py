@@ -92,11 +92,6 @@ THUMBNAIL_MAX_PX = 360
 _vision_graph = None
 _research_graph = None
 _supervisor_graph = None
-_AGENT_MODEL_ROLES = {
-    "supervisor": "supervisor",
-    "research_agent": "research",
-    "vision_agent": "vision",
-}
 
 
 # Chon agent truc tiep tren UI (port tu nhanh 14/10): moi agent -> vai tro model trong
@@ -1339,17 +1334,6 @@ def ask_supervisor(
             thoi_diem_video = [float(i) for i in range(len(khung_video))]
 
     try:
-        if agent not in _AGENT_MODEL_ROLES:
-            raise HTTPException(
-                status_code=422,
-                detail="Agent không hợp lệ. Chọn supervisor, research_agent hoặc vision_agent.",
-            )
-        selected_model = _model_spec_for_agent(agent)
-        if model and model != selected_model:
-            raise HTTPException(
-                status_code=422,
-                detail="Model không khớp với cấu hình hiện tại của agent đã chọn.",
-            )
         for f in tai_len:
             saved_paths.append(_save_upload(f))
         # Anh "chinh" cua luot: dung cho khung YOLO ve len anh (chi khi gui MOT anh).
@@ -1468,6 +1452,23 @@ def ask_supervisor(
             # supervisor co tu nho goi vision_agent_tool hay khong.
             if video.la_cau_hoi_noi_dung(question):
                 from app.agents.supervisor.tools import xem_khung_video
+
+                try:
+                    mo_ta_video = xem_khung_video(question, list(anh_kf), run_config)[0]
+                except Exception:  # noqa: BLE001 - loi model khong duoc lam hong ca luot hoi
+                    __import__("logging").getLogger(__name__).exception("video: model nhin khung hinh that bai")
+                    mo_ta_video = ""
+                if mo_ta_video and not str(mo_ta_video).lstrip().startswith("ERROR"):
+                    message += (
+                        "\n[VIDEO CONTENT - what a vision model SAW in the key frames above]\n"
+                        f"{mo_ta_video}\n"
+                        "This description is already done: do NOT call vision_agent_tool for the video again. "
+                        "Reproduce it IN FULL and keep every frame's details (the user asked for details): "
+                        "do NOT shorten it into a summary unless the user asked for a summary. Then add the "
+                        "per-frame counts. If the description and the counts disagree about an object, "
+                        "trust the description.\n"
+                        "[END VIDEO CONTENT]"
+                    )
 
         if agent == "vision_agent" and saved_paths:
             # Vision Agent nhan duong dan anh THAT; bi danh IMG<n> chi tool cua supervisor giai duoc.
@@ -1647,16 +1648,6 @@ async def ask_supervisor_stream(request: Request, authorization: Optional[str] =
         media_type="text/event-stream",
         headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
     )
-
-
-@app.get("/api/agent-options")
-def agent_options():
-    """Cac agent chon duoc tren UI + model dang cau hinh cho tung agent (khong co API key)."""
-    return {
-        "options": [
-            {"agent": ten, "model": _model_spec_for_agent(ten)} for ten in _AGENT_MODEL_ROLES
-        ]
-    }
 
 
 @app.get("/api/models")

@@ -223,15 +223,20 @@ HOÀN TOÀN KHÁC lỗi reasoning:
 | DOI NEJMoa1414123 | standard | 51 s | 6 (có 1 lượt tìm lại) | 2 | như trên |
 | DOI NEJMoa1414123 | eco | 49 s | 4 | 5 | Semantic Scholar 429, OpenAlex thiếu key |
 | rotary positional encoding | eco | 25 s | 1 | lỗi | cả 3 nguồn cùng hỏng |
+| PM2.5 và phổi trẻ em, từ 2018 (đã có key OpenAlex) | standard | 47 s | 6 | 6 | arXiv quá 20 s (bị 429), Semantic Scholar 429 |
 
-Chưa đo được lúc đủ nguồn. Theo thiết kế, mức Chuẩn đủ 36 bài chấm và 12 bài giữ là 7 lượt.
+Chưa đo được lúc đủ cả arXiv và Semantic Scholar. Theo thiết kế, mức Chuẩn đủ 36 bài chấm và 12 bài giữ là 7 lượt.
 
-Lỗi chỉ lộ khi chạy thật, đã sửa và có test:
+Lỗi chỉ lộ khi chạy thật (đã sửa và có test, trừ dòng ghi "Chưa xử lý"):
 
 - AI đánh số tóm tắt lệch, gán tóm tắt bài này cho bài khác -> bắt AI chép lại đầu tiêu đề,
   code gán theo tiêu đề chứ không theo số.
 - Abstract dài bị cắt đuôi 1.500 ký tự mất phần kết quả -> vẫn 1.500 nhưng bỏ phần giữa.
 - Mã arXiv trong PDF nằm cuối trang 1, hay vượt 3.000 ký tự -> nhận riêng dấu "arXiv:…v5 [cs.CL] ngày".
+- Cờ `is_retracted` của OpenAlex chạy đúng trên dữ liệu thật nhưng KHÔNG đủ: bài Wakefield 1998
+  (bị rút 2010) vẫn trả `false`. Chưa xử lý.
+- Phần "Khoảng trống nghiên cứu" có thể sai: AI viết "chưa thấy nghiên cứu ở Đông Nam Á" trong khi
+  bài [1] làm ở Chiang Mai, Thái Lan. Code không bắt được loại câu này. Chưa xử lý.
 - `tach_cau()` bỏ "12." của câu bắt đầu bằng "12.5%" -> chèn ký tự chặn trước khi tách.
 
 ---

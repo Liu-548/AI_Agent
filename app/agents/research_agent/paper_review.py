@@ -84,6 +84,7 @@ CHI_MOT_BAI = "Chỉ có một bài phù hợp nên chưa thể so sánh."
 CHUA_TONG_HOP = "Chưa tạo được phần tổng hợp, bạn bấm thử lại nhé."
 CHUA_CO_NGUON = "(chưa có nguồn)"
 CAN_KIEM_TRA = "(cần kiểm tra)"
+AI_NHAN_XET = "(AI nhận xét, cần kiểm tra)"
 
 TB_THIEU_YEU_CAU = "Bạn muốn tìm bài báo về chủ đề gì?"
 TB_CHUA_HIEU = "Mình chưa phân tích được yêu cầu này, bạn thử lại sau ít phút nhé."
@@ -316,12 +317,14 @@ def drop_unknown_numbers(text: str, n: int) -> Tuple[str, int]:
     return "\n".join(out), removed
 
 
-_MIEN_NHAN = ("trong các bài này, chưa thấy", "chưa tìm thấy bài giải thích điểm này")
+_CHUA_THAY = "trong các bài này, chưa thấy"
+_KHONG_GIAI_THICH = "chưa tìm thấy bài giải thích điểm này"
 _VIET_TAT_RE = re.compile(r"\b(?:al|vs|v\.v|cf|e\.g|i\.e)\.$", re.I)
 
 
 def gan_nhan_chua_nguon(text: str) -> Tuple[str, int]:
-    """Câu từ 6 từ trở lên không có [n]: giữ lại, thêm "(chưa có nguồn)" (RS-17)."""
+    """Câu từ 6 từ trở lên không có [n]: giữ lại, thêm "(chưa có nguồn)" (RS-17). Câu "Trong các
+    bài này, chưa thấy..." luôn gắn nhãn riêng: AI từng viết sai mà không nguồn nào đối chiếu được."""
     out, dem = [], 0
     for line in text.splitlines():
         lead, than = _tach_dau_dong(line)
@@ -331,8 +334,10 @@ def gan_nhan_chua_nguon(text: str) -> Tuple[str, int]:
             continue
         for i, c in enumerate(cau):
             thap = c.replace(_CHAN, "").lower()
-            if (_NUM_RE.search(c) or len(c.split()) < 6 or _VIET_TAT_RE.search(c)
-                    or thap.startswith(_MIEN_NHAN[0]) or _MIEN_NHAN[1] in thap):
+            if thap.startswith(_CHUA_THAY):
+                cau[i] = f"{c} {AI_NHAN_XET}"
+                continue
+            if _NUM_RE.search(c) or len(c.split()) < 6 or _VIET_TAT_RE.search(c) or _KHONG_GIAI_THICH in thap:
                 continue
             cau[i] = f"{c} {CHUA_CO_NGUON}"
             dem += 1

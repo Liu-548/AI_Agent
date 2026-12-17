@@ -337,7 +337,8 @@ def test_trich_dan_la_bi_xoa_cau_dung_con_nguyen(nguon):
         "### Trả lời ngắn\nPhương pháp này cải thiện chức năng phổi của trẻ[1].\n"
         "### Điểm chung\n- 12.5% là mức tăng mà cả hai nghiên cứu cùng báo cáo [1][2].\n"
         "- Phần lớn nghiên cứu đều dùng dữ liệu từ bệnh viện lớn. (chưa có nguồn)\n"
-        "### Khoảng trống nghiên cứu\n- Trong các bài này, chưa thấy nghiên cứu nào ở Việt Nam."
+        "### Khoảng trống nghiên cứu\n- Trong các bài này, chưa thấy nghiên cứu nào ở Việt Nam. "
+        "(AI nhận xét, cần kiểm tra)"
     )
     assert "Có 1 câu chưa có nguồn, bạn nên tự kiểm tra." in kq.notes
 

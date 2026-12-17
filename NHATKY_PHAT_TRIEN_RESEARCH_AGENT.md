@@ -236,7 +236,8 @@ Lỗi chỉ lộ khi chạy thật (đã sửa và có test, trừ dòng ghi "Ch
 - Cờ `is_retracted` của OpenAlex chạy đúng trên dữ liệu thật nhưng KHÔNG đủ: bài Wakefield 1998
   (bị rút 2010) vẫn trả `false`. Chưa xử lý.
 - Phần "Khoảng trống nghiên cứu" có thể sai: AI viết "chưa thấy nghiên cứu ở Đông Nam Á" trong khi
-  bài [1] làm ở Chiang Mai, Thái Lan. Code không bắt được loại câu này. Chưa xử lý.
+  bài [1] làm ở Chiang Mai, Thái Lan. Code không tự bắt được, nên mọi câu "Trong các bài này,
+  chưa thấy..." giờ có nhãn "(AI nhận xét, cần kiểm tra)" (đổi so với RS-17, Tuấn đã duyệt).
 - `tach_cau()` bỏ "12." của câu bắt đầu bằng "12.5%" -> chèn ký tự chặn trước khi tách.
 
 ---

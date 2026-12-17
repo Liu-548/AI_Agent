@@ -142,9 +142,16 @@ def _arxiv_khong_version(ma: str) -> str:
     return re.sub(r"v\d+$", "", (ma or "").lower())
 
 
+def _cung_tac_gia_dau(a: PaperRecord, b: PaperRecord) -> bool:
+    """"Jianlin Su" và "Su J" (kiểu PubMed) là một: chung ít nhất một từ dài hơn 1 ký tự."""
+    ta, tb = ({t for t in re.findall(r"\w+", r.authors[0].lower()) if len(t) > 1} if r.authors else set() for r in (a, b))
+    return bool(ta & tb)
+
+
 def _cung_bai(a: PaperRecord, b: PaperRecord) -> bool:
     """Hai bản ghi là một bài nếu trùng DOI, mã arXiv (bỏ version), PMID, hoặc
-    tiêu đề chuẩn hoá + năm gần nhau (lệch tối đa 1 năm, hoặc một bên thiếu năm)."""
+    tiêu đề chuẩn hoá + năm gần nhau (lệch tối đa 1 năm, hoặc một bên thiếu năm). Cùng tác giả
+    đầu thì cho lệch tới 3 năm: bản arXiv và bản tạp chí (RoFormer 2021 / 2023)."""
     for khoa in ("doi", "pmid"):
         if a.ids.get(khoa) and a.ids[khoa].lower() == b.ids.get(khoa, "").lower():
             return True
@@ -154,7 +161,7 @@ def _cung_bai(a: PaperRecord, b: PaperRecord) -> bool:
         return True
     ta = _chuan_tieu_de(a.title)
     if ta and ta == _chuan_tieu_de(b.title):
-        return a.year is None or b.year is None or abs(a.year - b.year) <= 1
+        return a.year is None or b.year is None or abs(a.year - b.year) <= (3 if _cung_tac_gia_dau(a, b) else 1)
     return False
 
 

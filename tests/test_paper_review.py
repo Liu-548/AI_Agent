@@ -301,11 +301,12 @@ def test_ai_danh_so_lech_thi_tom_tat_van_dung_bai(nguon):
 
 
 def test_abstract_dai_van_gui_phan_ket_qua_o_cuoi(nguon):
-    nguon(arxiv=[bai(1, abstract="Background. " * 300 + "Risk fell by 42%.", title="Ends with dot."), bai(2), bai(3)])
+    nguon(arxiv=[bai(1, abstract="Background. " * 300 + "Risk fell by 42%.", title="Ends with dot."),
+                 bai(2, title="Why?"), bai(3)])
     ai = AIGia()
     kq = chay(ai)
     assert "Risk fell by 42%." in ai.prompts["summary"][0] and len(pr._gon_abstract("x" * 9_000)) <= 1_500
-    assert "Ends with dot. https://" in kq.report_md
+    assert "Ends with dot. https://" in kq.report_md and "Why? https://" in kq.report_md
 
 
 # --- Kiểm tra nội dung AI viết ------------------------------------------------ #

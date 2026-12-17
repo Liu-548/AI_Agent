@@ -274,6 +274,15 @@ def test_dedupe_khong_gop_cung_tieu_de_khac_nam_xa():
     assert len(dedupe_records([a, b])) == 2
 
 
+def test_dedupe_gop_ban_arxiv_va_ban_tap_chi_cung_tac_gia_dau():
+    ax = _rec("arxiv", year=2021, authors=["Jianlin Su", "Yu Lu"], ids={"arxiv": "2104.09864v5"}, abstract="A.")
+    tc = _rec("openalex", year=2023, authors=["Su J"], ids={"doi": "10.1016/x"}, citations=8444)
+    (g,) = dedupe_records([tc, ax])
+    assert (g.abstract, g.citations, g.ids["doi"], g.ids["arxiv"]) == ("A.", 8444, "10.1016/x", "2104.09864v5")
+    tc.authors = ["Maya Varma"]  # khác tác giả đầu: hai bài khác nhau trùng tên
+    assert len(dedupe_records([tc, ax])) == 2
+
+
 def test_dedupe_published_cua_arxiv_thang_va_abstract_dai_nhat():
     ax = _rec("arxiv", ids={"arxiv": "2104.09864v5", "doi": "10.1/x"}, published="2021-04-20", abstract="short")
     oa = _rec("openalex", ids={"doi": "10.1/x"}, published="2023-12-01", year=2023, abstract="a much longer abstract")

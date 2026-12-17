@@ -451,8 +451,9 @@ def render_report(review: PaperReview, topic: str, tong_hop: str,
         dong += [f"- **Liên quan:** {lien_quan}({p.relevance}/3: {p.relevance_reason})", ""]
     dong.append("## Tài liệu tham khảo")
     for p in review.papers:
+        ten = _chu_an_toan(p.title).rstrip(".")
         # Phải bắt đầu dòng bằng [n]: web dựa vào đó để bấm [n] nhảy tới nguồn.
-        dong += [f"[{p.number}] {_tac_gia(p.authors)} ({p.year or 'không rõ năm'}). {_chu_an_toan(p.title).rstrip('.')}. "
+        dong += [f"[{p.number}] {_tac_gia(p.authors)} ({p.year or 'không rõ năm'}). {ten}{'' if ten.endswith(('?', '!')) else '.'} "
                  f"{_chu_an_toan(p.venue) + '. ' if p.venue else ''}{_link_an_toan(p.url)}", ""]
     return "\n".join(dong).rstrip() + "\n"
 
@@ -628,7 +629,7 @@ def build_paper_review(model=None, profile: ReviewProfile = REVIEW_PROFILES["sta
         truong = ("method", "result") if len(papers) >= BAI_RUT_GON_TONG_HOP else ("goal", "method", "result", "relation")
 
         def khoi(p: ReviewPaper) -> str:
-            nd = "\n".join(f"{k}: {getattr(p, k)}" for k in truong) if p in da_tom_tat else "(no summary available)"
+            nd = "\n".join(f"{k}: {getattr(p, k)}" for k in truong) if p in da_tom_tat else "(no summary: do not cite this paper)"
             return f"[{p.number}] {p.title} ({p.year or 'n/a'})\n{nd}"
 
         hinh = _khoi_hinh(state["figures"])

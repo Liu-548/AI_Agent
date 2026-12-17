@@ -54,6 +54,7 @@ class PaperRecord:
     url: Optional[str] = None
     found_in: List[str] = field(default_factory=list)  # các nguồn đã trả về bài này
     rank: int = 0  # vị trí (0 = đầu) trong danh sách của nguồn; gộp thì lấy vị trí tốt nhất
+    retracted: bool = False  # nguồn báo bài đã bị rút
 
     def primary_label(self) -> str:
         """Nhãn dùng để trích dẫn, kèm ngoặc vuông. '' nếu bài không có mã nào."""
@@ -184,6 +185,7 @@ def _gop(nhom: List[PaperRecord]) -> PaperRecord:
     dem = [r.citations for r in nhom if r.citations is not None]
     kq.citations = max(dem) if dem else None
     kq.rank = min(r.rank for r in nhom)
+    kq.retracted = any(r.retracted for r in nhom)  # MỘT nguồn báo rút là đủ
     return kq
 
 

@@ -134,16 +134,14 @@ def test_concepts_and_search_phrases_render_even_if_no_papers():
     assert "abstract" not in r.markdown
 
 
-def test_filter_rejects_generic_paper_matches_and_unverified_numbers():
-    from app.agents.research_agent.paper_review import _figure_match, _paper_only
+def test_filter_rejects_generic_paper_matches():
+    from app.agents.research_agent.paper_review import _figure_match
     from app.agents.research_agent.sources.base import PaperRecord
     f = chart(keywords_en=["residential electricity demand", "residential load profiles",
                            "power consumption", "load curve statistical analysis"])
     assert _figure_match([f], PaperRecord("Electricity load profiles of residential customers"))
     assert not _figure_match([f], PaperRecord("Statistical analysis of fMRI data"))
     assert not _figure_match([f], PaperRecord("Dynamic load balancing for data centers"))
-    assert "3 MW" not in _paper_only("Tải là 3 MW [1].", {1: "A study."})
-    assert "3 MW" in _paper_only("Tải là 3 MW [1].", {1: "Peak exceeds 3 MW."})
 
 
 def test_hourly_reading_requires_consistent_frame_grid_and_unique_color():

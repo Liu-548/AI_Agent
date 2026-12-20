@@ -3,11 +3,12 @@
 Giống deep_research, THỨ TỰ BƯỚC DO CODE QUYẾT ĐỊNH bằng StateGraph:
 
     understand -> search -> grade --(dưới 3 bài, còn lượt)--> refine -> search
-                                  --(đủ bài / hết lượt)--> summarize -> synthesize -> render
+                                  --(đủ bài / hết lượt)--> read -> group -> answer -> render
                                   --(không có bài)-------> no_data
 
-AI chỉ làm việc cần đọc hiểu: viết từ khóa, chấm độ liên quan, tóm tắt, tổng hợp. Tìm kiếm,
-gộp trùng, lọc năm, đánh số, kiểm tra trích dẫn và ghép báo cáo đều là code.
+AI chỉ làm việc cần đọc hiểu: viết từ khóa, chấm độ liên quan, tóm tắt và rút bằng chứng, gom ý,
+viết câu trả lời. Tìm kiếm, gộp trùng, lọc năm, đánh số, đếm bài cho từng ý, kiểm tra con số và
+trích dẫn (paper_answer.py), ghép báo cáo đều là code.
 
 Chạy thử:  python -m app.agents.research_agent.paper_review "rotary positional encoding" --mode eco
 """
@@ -26,15 +27,31 @@ from typing import Dict, Iterable, List, Optional, Sequence, Tuple, TypedDict
 
 from app.agents.research_agent.credibility import add_method_evidence, assess
 from app.agents.research_agent.deep_research import _slug
-from app.agents.research_agent.grounding_policy import apply_grounding_policy
+from app.agents.research_agent.paper_answer import (
+    BangChung,
+    CAU_TOI_THIEU,
+    NhomY,
+    bo_the,
+    chia_y,
+    gom_y,
+    khoi_y_chung,
+    lay_bang_chung,
+    liet_ke_y_chung,
+    liet_ke_y_rieng,
+    so_cau,
+    soi_tra_loi,
+    them_y_trai,
+)
 from app.agents.research_agent.paper_input import PaperInput, bo_ma, doc_dau_vao, resolve_origin, search_intent
 from app.agents.research_agent.paper_prompts import (
-    FIGURE_SECTION,
+    ANSWER_PROMPT,
+    FIGURE_PROMPT,
     GRADE_PROMPT,
+    GROUP_PROMPT,
     PLAN_PROMPT,
     REFINE_BLOCK,
+    REWRITE_BLOCK,
     SUMMARY_PROMPT,
-    SYNTHESIS_PROMPT,
 )
 from app.agents.research_agent.paper_tools import NGUON_PAPER, TRAN_GIAY_MOT_NGUON, _tim_nguon_co_tran, screen_publishers
 from app.agents.research_agent.sources import pubmed_source
@@ -46,7 +63,7 @@ from app.agents.research_agent.sources.base import (
     dedupe_records,
     rank_records,
 )
-from app.core.grounding import tach_cau, tach_danh_sach_nguon
+from app.core.grounding import tach_cau
 from app.core.paper_contracts import FigureFindings, PaperReview, ReviewPaper
 from app.core.pretty import message_text
 
@@ -74,7 +91,7 @@ REVIEW_PROFILES = {
 DIEM_GIU = 2
 DU_BAI = 3                    # dưới ngần này thì tìm lại
 BAI_MOI_LUOT_CHAM = 24
-BAI_MOI_LUOT_TOM_TAT = 4
+BAI_MOI_LUOT_DOC = 6
 KY_TU_YEU_CAU = 4_000         # đề cương dài: đủ để hiểu chủ đề, không nuốt hết prompt
 KY_TU_TONG_HOP = 18_000
 BAI_RUT_GON_TONG_HOP = 12     # từ ngần này bài chỉ gửi method + result
@@ -83,10 +100,11 @@ KHONG_ABSTRACT = "Không có abstract"
 CHUA_TOM_TAT = "Chưa tóm tắt được"
 CHUA_CHAM = "Chưa chấm được độ liên quan"
 CHI_MOT_BAI = "Chỉ có một bài phù hợp nên chưa thể so sánh."
-CHUA_TONG_HOP = "Chưa tạo được phần tổng hợp, bạn bấm thử lại nhé."
-CHUA_CO_NGUON = "(chưa có nguồn)"
+CHUA_CO_DIEM_CHUNG = "Các bài tìm được chưa có điểm chung rõ rệt, bạn xem từng ý ở phần dưới."
+KHONG_BANG_CHUNG = ("Abstract của các bài tìm được không có kết quả nào trả lời thẳng câu hỏi này. "
+                    "Bạn xem tóm tắt từng bài ở dưới, hoặc thử hỏi cụ thể hơn.")
+CHUA_VIET_DUOC = "AI chưa viết được đoạn trả lời hoàn chỉnh nên phần Trả lời chỉ liệt kê các ý chung."
 CAN_KIEM_TRA = "(cần kiểm tra)"
-AI_NHAN_XET = "(AI nhận xét, cần kiểm tra)"
 
 TB_THIEU_YEU_CAU = "Bạn muốn tìm bài báo về chủ đề gì?"
 TB_CHUA_HIEU = "Mình chưa phân tích được yêu cầu này, bạn thử lại sau ít phút nhé."
@@ -118,7 +136,10 @@ class ReviewState(TypedDict, total=False):
     rounds_left: int
     abstracts: Dict[int, str]
     papers: List[ReviewPaper]
-    tong_hop: str
+    cau_hoi_con: List[str]         # 2-4 ý câu trả lời phải có
+    bang_chung: List[BangChung]
+    nhom_y: List[NhomY]
+    tra_loi: str                   # từ "## Trả lời" tới trước "## Danh sách bài báo"
     removed_sentences: int
     notes: List[str]
     status: str
@@ -180,6 +201,17 @@ def _yeu_cau(state: ReviewState) -> str:
         # Nói rõ để AI không tính bài gốc là bài [1] rồi đánh số lệch cả danh sách.
         phan.append(f'The user already has the paper "{vao.record.title}"; it is NOT one of the PAPERS below.')
     return "\n".join(p for p in phan if p)
+
+
+def _danh_so(ds: Sequence[str]) -> str:
+    return "\n".join(f"{i}. {d}" for i, d in enumerate(ds, 1))
+
+
+def lam_sach_cau_hoi(raw, cau_goc: str) -> List[str]:
+    """2-4 ý câu trả lời phải có. AI trả thiếu thì dùng chính câu hỏi làm một ý."""
+    ds = [" ".join(q.split())[:200] for q in raw if isinstance(q, str)] if isinstance(raw, list) else []
+    ds = [q for q in dict.fromkeys(ds) if q][:4]
+    return ds if len(ds) >= 2 else [cat_gon(cau_goc, 500)]
 
 
 def _bai_cua_tom_tat(d, nhom: Dict[int, ReviewPaper]) -> Optional[ReviewPaper]:
@@ -292,13 +324,6 @@ def _cac_so(text: str) -> set:
 # Đặt ký tự không in này trước câu thì nó không còn là "đầu dòng" nữa, chữ được giữ nguyên.
 _CHAN = "\u2060"
 _NUM_RE = re.compile(r"\[(\d{1,3})\]")
-_LEAD_RE = re.compile(r"^\s*(?:[-*+]|\d+[.)]|#{1,6})\s+")
-
-
-def _tach_dau_dong(dong: str) -> Tuple[str, str]:
-    m = _LEAD_RE.match(dong)
-    lead = m.group(0) if m else ""
-    return lead, dong[len(lead):]
 
 
 def danh_dau_so_la(text: str, abstract: str) -> str:
@@ -308,74 +333,7 @@ def danh_dau_so_la(text: str, abstract: str) -> str:
     return " ".join(cau).replace(_CHAN, "")
 
 
-def drop_unknown_numbers(text: str, n: int) -> Tuple[str, int]:
-    """Xóa câu trích dẫn số không thuộc 1..n. Trả (văn bản sạch, số câu đã xóa)."""
-    out, removed = [], 0
-    for line in text.splitlines():
-        lead, than = _tach_dau_dong(line)
-        cau = tach_cau(than)
-        if not cau:
-            out.append(line)
-            continue
-        giu = [c for c in cau if all(1 <= int(x) <= n for x in _NUM_RE.findall(c))]
-        removed += len(cau) - len(giu)
-        if giu:
-            out.append(lead + " ".join(giu))
-    return "\n".join(out), removed
-
-
-_CHUA_THAY = "trong các bài này, chưa thấy"
 _KHONG_GIAI_THICH = "chưa tìm thấy bài giải thích điểm này"
-_VIET_TAT_RE = re.compile(r"\b(?:al|vs|v\.v|cf|e\.g|i\.e)\.$", re.I)
-
-
-def gan_nhan_chua_nguon(text: str) -> Tuple[str, int]:
-    """Câu từ 6 từ trở lên không có [n]: giữ lại, thêm "(chưa có nguồn)" (RS-17). Câu "Trong các
-    bài này, chưa thấy..." luôn gắn nhãn riêng: AI từng viết sai mà không nguồn nào đối chiếu được."""
-    out, dem = [], 0
-    for line in text.splitlines():
-        lead, than = _tach_dau_dong(line)
-        cau = tach_cau(than)
-        if not cau or lead.strip().startswith("#"):
-            out.append(line)
-            continue
-        for i, c in enumerate(cau):
-            thap = c.replace(_CHAN, "").lower()
-            if thap.startswith(_CHUA_THAY):
-                cau[i] = f"{c} {AI_NHAN_XET}"
-                continue
-            if _NUM_RE.search(c) or len(c.split()) < 6 or _VIET_TAT_RE.search(c) or _KHONG_GIAI_THICH in thap:
-                continue
-            cau[i] = f"{c} {CHUA_CO_NGUON}"
-            dem += 1
-        out.append(lead + " ".join(cau))
-    return "\n".join(out), dem
-
-
-def _tach_so_gop(m: "re.Match") -> str:
-    """[1, 3] -> [1][3]; [2-4] -> [2][3][4]. Để nguyên thì grounding coi là nhãn lạ."""
-    so: List[int] = []
-    for p in re.split(r"[,;]", m.group(1)):
-        a, *b = [int(x) for x in re.findall(r"\d+", p)]
-        so += range(a, b[0] + 1) if b and a <= b[0] <= a + 50 else [a, *b]
-    return "".join(f"[{x}]" for x in so)
-
-
-def kiem_tra_tong_hop(bai: str, n: int, bang_chung: str) -> Tuple[str, int, int]:
-    """Trả (bài sạch, số câu bị xóa, số câu bị gắn nhãn). Bài rỗng = không còn gì dùng được."""
-    bai = re.sub(r"【([^【】\n]{1,300})】", r"[\1]", bai)
-    bai = re.sub(r"\[(\d{1,3}(?:\s*[,;–-]\s*\d{1,3})+)\]", _tach_so_gop, bai)
-    bai = tach_danh_sach_nguon(bai)[0]  # danh sách nguồn do code ghi, AI lỡ viết thì bỏ
-    bai = bai[max(0, bai.find("### ")):]  # lời mở đầu thừa
-    bai = "\n".join(_CHAN.join(_tach_dau_dong(d)) if d.strip() else "" for d in bai.splitlines())
-    bai, xoa_so = drop_unknown_numbers(bai, n)
-    # Không cần ghép NGUỒN vào như deep_research: số [n] đã soi ở bước trên, còn lại chỉ là mã bài lạ.
-    bai, bc = apply_grounding_policy(bai, bang_chung)
-    bai, gan = gan_nhan_chua_nguon(bai)
-    con_cau = any(d.replace(_CHAN, "").strip() and not d.lstrip().startswith("#") for d in bai.splitlines())
-    if not con_cau or bai.startswith("KHONG DU DU LIEU"):
-        return "", xoa_so + bc["removed"], 0
-    return bai.replace(_CHAN, "").strip(), xoa_so + bc["removed"], gan
 
 
 # --------------------------------------------------------------------------- #
@@ -406,14 +364,10 @@ def _figure_comparison(points: list[str], mapping: str, allowed: set[int]) -> st
     return "\n".join(rows)
 
 
-def _bo_the(text: Optional[str]) -> str:
-    return re.sub(r"</?[a-zA-Z][^<>]*>", "", text or "")  # "CO<sub>2</sub>" -> "CO2"
-
-
 def _chu_an_toan(text: str) -> str:
     """Chữ từ nguồn ngoài -> một dòng không phá bảng và link. Bảng của web tách cột theo MỌI
     dấu | (kể cả \\|) nên phải đổi ký tự thay vì chỉ thoát."""
-    return " ".join(_bo_the(text).replace("|", "｜").replace("[", "(").replace("]", ")").split())
+    return " ".join(bo_the(text).replace("|", "｜").replace("[", "(").replace("]", ")").split())
 
 
 def _link_an_toan(url: str) -> str:
@@ -579,7 +533,7 @@ def visual_report(question: str, figures, mode: str) -> PaperReview:
     return report
 
 
-def render_report(review: PaperReview, topic: str, tong_hop: str,
+def render_report(review: PaperReview, topic: str, tra_loi: str,
                   figures: Sequence[FigureFindings] = (), bai_goc: Optional[PaperRecord] = None) -> str:
     """Báo cáo hiện trên web. Thuần Python, không gọi AI."""
     dong = [f"# {_chu_an_toan(topic)}", "", f"**Từ khóa đã dùng:** {'; '.join(review.keywords)}"]
@@ -593,7 +547,7 @@ def render_report(review: PaperReview, topic: str, tong_hop: str,
                  f"{_tac_gia(bai_goc.authors)}."]
         dong.extend(_render_assessment(assess(bai_goc)))
     dong.extend(_render_tables(figures))
-    dong += ["", "## Tổng hợp", tong_hop, "",
+    dong += ["", tra_loi, "",
              "## Danh sách bài báo", "| # | Bài báo | Năm | Nơi đăng | Trích dẫn |", "|---|---|---|---|---|"]
     for p in review.papers:
         dong.append(f"| {p.number} | {_ten_co_link(p.title, p.url)} | {p.year or 'không rõ'} | "
@@ -636,7 +590,7 @@ def render_file(review: PaperReview, request: str, ngay: datetime) -> str:
     if chua_key:
         ghi_chu.append(f"Nguồn chưa có API key nên chưa dùng: {', '.join(chua_key)}.")
     if review.removed_sentences:
-        ghi_chu.append(f"Đã xóa {review.removed_sentences} câu vì dẫn nguồn không xác minh được.")
+        ghi_chu.append(f"Đã xóa {review.removed_sentences} câu vì nguồn hoặc con số không khớp bằng chứng.")
     return "\n".join([
         "---",
         f"request: {json.dumps(request, ensure_ascii=False)}",
@@ -685,26 +639,6 @@ def _figure_match(figures, record) -> bool:
                and name.lower() in title for name in names):
             return True
     return not enough_clues
-
-
-def _paper_only(text: str, abstracts: dict) -> str:
-    """Phần tổng hợp chỉ giải thích nghiên cứu. Số trên hình do bộ dựng bảng trình bày."""
-    kept = []
-    for line in text.splitlines():
-        if line.lstrip().startswith("#"):
-            kept.append(line)
-            continue
-        refs = [int(n) for n in _NUM_RE.findall(line)]
-        claim = _NUM_RE.sub("", line)
-        if re.search(r"\b(?:trên hình|trong hình|biểu đồ|đường màu|trục [xy]|ô bên)\b", claim, re.I):
-            continue
-        evidence = " ".join(abstracts.get(n) or "" for n in refs)
-        def numbers(s):
-            return set(re.findall(r"(?<!\w)\d+(?:\.\d+)?(?!\w)", s.replace(",", ".")))
-        if numbers(claim) - numbers(evidence):
-            continue
-        kept.append(line)
-    return "\n".join(kept)
 
 
 def build_paper_review(model=None, profile: ReviewProfile = REVIEW_PROFILES["standard"]):
@@ -766,9 +700,10 @@ def build_paper_review(model=None, profile: ReviewProfile = REVIEW_PROFILES["sta
             tu, den = khoang_nam(state["question"])
         elif tu and den and tu > den:
             tu, den = den, tu
+        topic = str(ke_hoach.get("topic_vi") or "").strip() or vao.title or cat_gon(state["question"], 120) or cum[0]
         return {
             "nguon_vao": vao, "keywords": cum, "queries": cum, "year_from": tu, "year_to": den,
-            "topic": str(ke_hoach.get("topic_vi") or "").strip() or vao.title or cat_gon(state["question"], 120) or cum[0],
+            "topic": topic, "cau_hoi_con": lam_sach_cau_hoi(ke_hoach.get("sub_questions"), state["question"] or topic),
             "biomedical": ke_hoach.get("biomedical") is True, "rounds_left": profile.refine_rounds,
             "sources_failed": {}, "da_cham": [], "notes": [vao.note] if vao.note else [],
         }
@@ -844,7 +779,7 @@ def build_paper_review(model=None, profile: ReviewProfile = REVIEW_PROFILES["sta
         so_bai = len(bai_dat(state))
         if so_bai < DU_BAI and state["rounds_left"] > 0:
             return "refine"
-        return "summarize" if so_bai else "no_data"
+        return "read" if so_bai else "no_data"
 
     def refine(state: ReviewState) -> dict:
         ke_hoach = hoi_tu_khoa(state, REFINE_BLOCK.format(previous="; ".join(state["keywords"]))) or {}
@@ -854,45 +789,119 @@ def build_paper_review(model=None, profile: ReviewProfile = REVIEW_PROFILES["sta
     def no_data(state: ReviewState) -> dict:
         return {"status": "no_data", "message": TB_KHONG_CO_BAI}
 
-    def summarize(state: ReviewState) -> dict:
+    def read(state: ReviewState) -> dict:
+        """Tóm tắt từng bài và rút bằng chứng. Bài chưa có bằng chứng được đọc lại MỘT lần."""
         papers, abstracts = [], {}
         for n, (r, diem, ly_do) in enumerate(bai_dat(state)[: profile.papers], 1):
             abstracts[n] = r.abstract or ""
             papers.append(ReviewPaper(
-                number=n, title=_bo_the(r.title), year=r.year, venue=r.venue or "", authors=list(r.authors),
+                number=n, title=bo_the(r.title), year=r.year, venue=r.venue or "", authors=list(r.authors),
                 citations=r.citations, url=_link_bai(r), label=r.primary_label().strip("[]"),
                 relevance=diem, relevance_reason=ly_do, has_abstract=bool(r.abstract),
                 goal=CHUA_TOM_TAT if r.abstract else KHONG_ABSTRACT, credibility=assess(r),
             ))
-        co_abstract = [p for p in papers if p.has_abstract]
-        for dau in range(0, len(co_abstract), BAI_MOI_LUOT_TOM_TAT):
-            nhom = {p.number: p for p in co_abstract[dau: dau + BAI_MOI_LUOT_TOM_TAT]}
-            ket = _goi_json(client("research_topic"), SUMMARY_PROMPT.format(
-                request=_yeu_cau(state) + "\n" + _khoi_hinh(state["figures"]),
-                papers="\n\n".join(f"[{n}] {p.title}\n{_gon_abstract(abstracts[n])}" for n, p in nhom.items()),
-            ), list)
-            for d in ket or []:
-                p = _bai_cua_tom_tat(d, nhom)
-                o = {k: " ".join(str(d.get(k) or "").split()) for k in ("goal", "method", "result", "relation")} if p else {}
-                if not any(o.values()):
-                    continue
-                add_method_evidence(p.credibility, d, abstracts[p.number])
-                goc = f"{p.title} {abstracts[p.number]}"
-                p.goal, p.relation = o["goal"], o["relation"]
-                p.method, p.result = danh_dau_so_la(o["method"], goc), danh_dau_so_la(o["result"], goc)
+        bang_chung: Dict[int, List[BangChung]] = {}
+
+        def doc(ds: List[ReviewPaper]) -> None:
+            for dau in range(0, len(ds), BAI_MOI_LUOT_DOC):
+                nhom = {p.number: p for p in ds[dau: dau + BAI_MOI_LUOT_DOC]}
+                ket = _goi_json(client("utility"), SUMMARY_PROMPT.format(
+                    request=_yeu_cau(state) + "\n" + _khoi_hinh(state["figures"]),
+                    questions=_danh_so(state["cau_hoi_con"]),
+                    papers="\n\n".join(f"[{n}] {p.title}\n{_gon_abstract(abstracts[n])}" for n, p in nhom.items()),
+                ), list)
+                for d in ket or []:
+                    p = _bai_cua_tom_tat(d, nhom)
+                    if not p:
+                        continue
+                    if moi := lay_bang_chung(d.get("evidence"), p.number, abstracts[p.number],
+                                             len(state["cau_hoi_con"])):
+                        bang_chung[p.number] = moi
+                    o = {k: " ".join(str(d.get(k) or "").split()) for k in ("goal", "method", "result", "relation")}
+                    if p.goal != CHUA_TOM_TAT or not any(o.values()):
+                        continue
+                    add_method_evidence(p.credibility, d, abstracts[p.number])
+                    goc = f"{p.title} {abstracts[p.number]}"
+                    p.goal, p.relation = o["goal"], o["relation"]
+                    p.method, p.result = danh_dau_so_la(o["method"], goc), danh_dau_so_la(o["result"], goc)
+
+        def thieu() -> List[ReviewPaper]:
+            return [p for p in papers if p.has_abstract and p.number not in bang_chung]
+
+        doc(thieu())
+        doc(thieu())
         notes = list(state["notes"])
         if len(papers) < DU_BAI:
             notes.append(f"Chỉ tìm được {len(papers)} bài phù hợp.")
-        return {"papers": papers, "abstracts": abstracts, "notes": notes}
+        if con_thieu := thieu():
+            notes.append("Chưa rút được bằng chứng từ bài "
+                         + "; ".join(f"[{p.number}] {_chu_an_toan(p.title)}" for p in con_thieu) + ".")
+        return {"papers": papers, "abstracts": abstracts, "notes": notes,
+                "bang_chung": [b for n in sorted(bang_chung) for b in bang_chung[n]]}
 
-    def synthesize(state: ReviewState) -> dict:
+    def group(state: ReviewState) -> dict:
+        bc = state["bang_chung"]
+        raw = None
+        if len({b.bai for b in bc}) > 1:
+            raw = _goi_json(client("research_topic"), GROUP_PROMPT.format(
+                questions=_danh_so(state["cau_hoi_con"]),
+                findings="\n".join(f"E{i} [{b.bai}] (question {b.hoi or '?'}) {cat_gon(b.y, 200)}"
+                                   for i, b in enumerate(bc, 1)),
+            ), list)
+        return {"nhom_y": gom_y(raw, bc)}
+
+    def viet(state: ReviewState, chung: List[NhomY]) -> Tuple[str, List[str], int]:
+        """Đoạn trả lời đã soi. Còn dưới 3 câu thì viết lại một lần, rồi trả ""."""
+        khung = {"request": _yeu_cau(state), "questions": _danh_so(state["cau_hoi_con"])}
+        tran = KY_TU_TONG_HOP - len(ANSWER_PROMPT.format(ideas="", **khung)) - len(REWRITE_BLOCK)
+        prompt = ANSWER_PROMPT.format(ideas=khoi_y_chung(chung, state["cau_hoi_con"], tran), **khung)
+        xoa = 0
+        for duoi in ("", REWRITE_BLOCK):
+            try:
+                nhap = message_text(client("research_topic").invoke(prompt + duoi).content)
+            except Exception as exc:
+                log.warning("paper_review: bước trả lời lỗi (%s)", type(exc).__name__)
+                continue
+            doan, chua_ro, xoa = soi_tra_loi(nhap, state["bang_chung"])
+            if so_cau(doan) >= CAU_TOI_THIEU:
+                return doan, chua_ro, xoa
+        return "", [], xoa
+
+    def answer(state: ReviewState) -> dict:
+        bc, notes = state["bang_chung"], list(state["notes"])
+        chung, rieng = chia_y(state["nhom_y"])
+        chua_ro, xoa = [], 0
+        if not bc:
+            doan = KHONG_BANG_CHUNG
+        elif chung:
+            doan, chua_ro, xoa = viet(state, chung)
+            if not doan:
+                doan = liet_ke_y_chung(chung)
+                notes.append(CHUA_VIET_DUOC)
+            doan = them_y_trai(doan, chung)
+        else:
+            doan = CHI_MOT_BAI if len(state["papers"]) == 1 else CHUA_CO_DIEM_CHUNG
+        phan = ["## Trả lời", doan]
+        co_hoi = {b.hoi for b in bc} - {0}
+        if co_hoi and (con := [h for i, h in enumerate(state["cau_hoi_con"], 1) if i not in co_hoi]):
+            phan += ["", "**Chưa trả lời được:** " + " ".join(_chu_an_toan(h) for h in con)]
+        if hinh := doi_chieu_hinh(state):
+            phan += ["", hinh]
+        if rieng:
+            phan += ["", "## Ý chỉ có ở một vài bài", liet_ke_y_rieng(rieng)]
+        if chua_ro:
+            phan += ["", "## Chưa rõ nguồn (AI bổ sung, cần kiểm tra)", *(f"- {_chu_an_toan(c)}" for c in chua_ro)]
+        return {"tra_loi": "\n".join(phan), "removed_sentences": xoa, "notes": notes}
+
+    def doi_chieu_hinh(state: ReviewState) -> str:
+        """Mục "Đối chiếu với hình", "" nếu không có điểm nào để đối chiếu."""
         papers = state["papers"]
+        points = [point for f in state["figures"] for point in f.highlights]
+        if not points:
+            return ""
         if len(papers) == 1:
             # Không so sánh một bài với chính nó. Vẫn đối chiếu từng điểm của hình
             # với abstract, kể cả khi hạn mức eco chỉ tìm được một bài.
-            points = [point for f in state["figures"] for point in f.highlights]
-            if not points:
-                return {"tong_hop": CHI_MOT_BAI, "removed_sentences": 0}
             abstract = state["abstracts"][1]
             matched = set()
             if abstract:
@@ -907,63 +916,39 @@ def build_paper_review(model=None, profile: ReviewProfile = REVIEW_PROFILES["sta
                 result = _goi_json(client("research_topic"), prompt, dict) or {}
                 if isinstance(result.get("matches"), list):
                     matched = {i for i in result["matches"] if type(i) is int}
-            return {"tong_hop": _single_figure_comparison(points, matched), "removed_sentences": 0}
+            return _single_figure_comparison(points, matched)
         da_tom_tat = [p for p in papers if p.goal not in (KHONG_ABSTRACT, CHUA_TOM_TAT)]
-        truong = ("method", "result") if len(papers) >= BAI_RUT_GON_TONG_HOP else ("goal", "method", "result", "relation")
-
-        def khoi(p: ReviewPaper) -> str:
-            nd = "\n".join(f"{k}: {getattr(p, k)}" for k in truong) if p in da_tom_tat else "(no summary: do not cite this paper)"
-            return f"[{p.number}] {p.title} ({p.year or 'n/a'})\n{nd}"
-
-        hinh = _khoi_hinh(state["figures"])
-        points = [point for f in state["figures"] for point in f.highlights]
-        observations = "\n".join(f"P{i}: {_chu_an_toan(point)}" for i, point in enumerate(points, 1))
         mapping = ""
-        khung = {"request": _yeu_cau(state), "figure_block": hinh,
-                 "figure_section": FIGURE_SECTION.format(observations=observations) if points else ""}
-        moi_bai = (KY_TU_TONG_HOP - len(SYNTHESIS_PROMPT.format(papers="", **khung))) // len(papers) - 10
-        bai, xoa, gan = "", 0, 0
         if da_tom_tat:
+            khung = {"request": _yeu_cau(state), "figure_block": _khoi_hinh(state["figures"]),
+                     "observations": "\n".join(f"P{i}: {_chu_an_toan(p)}" for i, p in enumerate(points, 1))}
+            moi_bai = (KY_TU_TONG_HOP - len(FIGURE_PROMPT.format(papers="", **khung))) // len(da_tom_tat) - 10
+            khoi = (f"[{p.number}] {p.title} ({p.year or 'n/a'})\nmethod: {p.method}\nresult: {p.result}"
+                    for p in da_tom_tat)
             try:
-                tho = message_text(client("research_topic").invoke(SYNTHESIS_PROMPT.format(
-                    papers="\n\n".join(khoi(p)[: max(200, moi_bai)] for p in papers), **khung)).content)
+                mapping = message_text(client("research_topic").invoke(FIGURE_PROMPT.format(
+                    papers="\n\n".join(k[: max(200, moi_bai)] for k in khoi), **khung)).content)
             except Exception as exc:
-                log.warning("paper_review: bước tổng hợp lỗi (%s)", type(exc).__name__)
-            else:
-                goc = state["nguon_vao"].record
-                bang_chung = "\n".join([f"[{p.label}] {p.title} {state['abstracts'][p.number]}" for p in papers]
-                                       + ([f"{goc.primary_label()} {goc.title}"] if goc else []) + [hinh])
-                if points:
-                    tho, _, mapping = tho.partition("### Đối chiếu với hình")
-                if any(f.data_table for f in state["figures"]):
-                    tho = _paper_only(tho, state["abstracts"])
-                bai, xoa, gan = kiem_tra_tong_hop(tho, len(papers), bang_chung)
-        notes = list(state["notes"])
-        if not bai:
-            notes.append(CHUA_TONG_HOP)
-        if gan:
-            notes.append(f"Có {gan} câu chưa có nguồn, bạn nên tự kiểm tra.")
-        bai = bai or CHUA_TONG_HOP
-        if points:
-            bai += "\n\n" + _figure_comparison(points, mapping, {p.number for p in da_tom_tat})
-        return {"tong_hop": bai, "removed_sentences": xoa, "notes": notes}
+                log.warning("paper_review: bước đối chiếu hình lỗi (%s)", type(exc).__name__)
+        return _figure_comparison(points, mapping, {p.number for p in da_tom_tat})
 
     def render(state: ReviewState) -> dict:
         return {"status": "ok", "report_md": render_report(
-            _thanh_review(state, profile), state["topic"], state["tong_hop"],
+            _thanh_review(state, profile), state["topic"], state["tra_loi"],
             state["figures"], state["nguon_vao"].record)}
 
     g = StateGraph(ReviewState)
     for ten, fn in (("understand", understand), ("search", search), ("grade", grade), ("refine", refine),
-                    ("summarize", summarize), ("synthesize", synthesize), ("render", render), ("no_data", no_data)):
+                    ("read", read), ("group", group), ("answer", answer), ("render", render), ("no_data", no_data)):
         g.add_node(ten, fn)
     g.add_edge(START, "understand")
     g.add_conditional_edges("understand", lambda s: END if s.get("status") else "search", ["search", END])
     g.add_conditional_edges("search", lambda s: END if s.get("status") else "grade", ["grade", END])
-    g.add_conditional_edges("grade", sau_grade, ["refine", "summarize", "no_data"])
+    g.add_conditional_edges("grade", sau_grade, ["refine", "read", "no_data"])
     g.add_edge("refine", "search")
-    g.add_edge("summarize", "synthesize")
-    g.add_edge("synthesize", "render")
+    g.add_edge("read", "group")
+    g.add_edge("group", "answer")
+    g.add_edge("answer", "render")
     g.add_edge("render", END)
     g.add_edge("no_data", END)
     return g.compile()

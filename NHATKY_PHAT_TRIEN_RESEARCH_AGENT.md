@@ -242,6 +242,29 @@ Lỗi chỉ lộ khi chạy thật (đã sửa và có test, trừ dòng ghi "Ch
 
 ---
 
+## Việc đã làm — 2026-12-20: câu trả lời gom ý (kế hoạch 18/12, đợt 1)
+
+Luồng `paper_review` đổi phần cuối: `read -> group -> answer -> render` thay cho
+`summarize -> synthesize -> render`. Cách gọi `run_paper_review()` không đổi.
+
+- `read`: vẫn tóm tắt từng bài, thêm tối đa 4 bằng chứng mỗi bài. Câu trích không có trong
+  abstract thì bỏ; câu trích đúng được nới ra trọn câu để không mất chữ "not". Bài chưa có
+  bằng chứng được đọc lại một lần, vẫn không có thì ghi tên vào Ghi chú.
+- `group`: AI gom ý, code đếm số bài khác nhau. Từ 3 bài hoặc có bài trái chiều -> đoạn chung;
+  1-2 bài -> "Ý chỉ có ở một vài bài", do code ghép chứ không nhờ AI viết lại.
+- `answer`: code xóa câu có số không nằm trong bằng chứng của bài dẫn ngay cạnh. Câu không có
+  nguồn chuyển xuống "Chưa rõ nguồn" (tối đa 3 câu, không có số). Còn dưới 3 câu thì viết lại
+  một lần, rồi liệt kê ý. Không có bằng chứng thì không gọi AI.
+- Đối chiếu với hình tách thành một lượt AI riêng (chỉ khi có hình và có điểm nổi bật).
+
+Logic kiểm tra nằm ở `paper_answer.py`, thuần Python. Đã thử trên 64 abstract thật của PubMed và
+arXiv (537 câu): không từ chối nhầm câu nào.
+
+CHƯA làm: chạy với AI thật và bộ 10 câu nghiệm thu (mục 7 của kế hoạch). Giới hạn đã biết: code
+chỉ so con số, không hiểu ý ("liên quan" viết thành "gây ra", 3% và 3 trẻ là như nhau) -> đợt 3.
+
+---
+
 ## Ý tưởng chưa làm (để làm tiếp sau, thứ tự gợi ý)
 
 0. ~~Kiểm tra xem `supervisor` có bị đúng lỗi cắt-ngang-vì-reasoning y hệt

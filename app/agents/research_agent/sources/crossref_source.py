@@ -1,8 +1,4 @@
-"""Nguồn Crossref — tra metadata chính thống của MỘT bài theo DOI.
-
-GET https://api.crossref.org/works/{doi}. Dùng để xác nhận năm/venue trước khi
-trích. Crossref không có `search` ở đây; chỉ có `lookup`.
-"""
+"""Nguồn Crossref — tra DOI hoặc tìm ứng viên theo thông tin thư mục trên ảnh."""
 
 from __future__ import annotations
 
@@ -44,7 +40,22 @@ def parse_message(m: dict) -> PaperRecord:
         ids={"doi": doi} if doi else {},
         url=m.get("URL") or (f"https://doi.org/{doi}" if doi else None),
         found_in=[NGUON],
+        publication_type=m.get("type") or "",
     )
+
+
+def search(query: str, limit: int) -> list[PaperRecord]:
+    data = http_get(NGUON, URL.rstrip("/"), params={"query.bibliographic": query, "rows": limit}, timeout=7)
+    items = (data.get("message") or {}).get("items") if isinstance(data, dict) else None
+    if not isinstance(items, list):
+        raise SourceError("CROSSREF_BAD_RESPONSE", "thiếu trường items")
+    records = []
+    for i, item in enumerate(items[:limit]):
+        if isinstance(item, dict):
+            record = parse_message(item)
+            record.rank = i
+            records.append(record)
+    return records
 
 
 def lookup(doi: str) -> PaperRecord:

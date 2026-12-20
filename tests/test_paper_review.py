@@ -76,6 +76,7 @@ class AIGia:
 def nguon(monkeypatch):
     """nguon(arxiv=..., openalex=...): mỗi giá trị là list bài, hàm(query) hoặc Exception. Trả sổ lời gọi."""
     goi = []
+    monkeypatch.setattr("app.agents.research_agent.paper_tools.publisher_status", lambda *a: "matched")
 
     def cai(**theo_ten):
         for ten, mod in (("arxiv", arxiv_source), ("openalex", openalex_source),
@@ -114,6 +115,16 @@ def test_luong_day_du_va_mau_bao_cao(nguon):
     assert kq.markdown.startswith('---\nrequest: "tìm \\"bụi mịn\\""\ndate: ') and "papers: 3\n---" in kq.markdown
     assert "- Nguồn không phản hồi: Semantic Scholar." in kq.markdown
     assert re.fullmatch(r"papers_\d{8}_\d{4}_chu-de-thu\.md", kq.filename)
+
+
+def test_remove_withdrawn_papers_before_summary(nguon, monkeypatch):
+    nguon(arxiv=[bai(i) for i in range(1, 7)])
+    monkeypatch.setattr("app.agents.research_agent.paper_tools.publisher_status",
+                        lambda doi, title: "retracted" if doi.endswith("p1") else "matched")
+    ai = AIGia()
+    review = chay(ai)
+    assert len(review.papers) == 5 and "Đã loại bài bị rút" in review.markdown
+    assert ai.prompts["summary"] and all("Paper number 1" not in s for s in ai.prompts["summary"])
 
 
 def test_y_sinh_thi_them_pubmed(nguon):

@@ -38,6 +38,8 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, StreamingResponse
 
 from app import auth, image_memory, store, streaming
+from app.papers_web import MAX_PDF_BYTES, report_response, save_pdf
+from app.agents.supervisor.history import previous_report_context
 from app.core.config import RESEARCH_MODES, settings
 from app.agents.vision_agent.image_utils import chuan_hoa_huong_anh, mo_anh_dung_huong
 from app.agents.vision_agent.labels import dung_cau_hoi, loc_theo_lop, lop_tu_cau_hoi, nhan_viet
@@ -92,6 +94,7 @@ THUMBNAIL_MAX_PX = 360
 _vision_graph = None
 _research_graph = None
 _supervisor_graph = None
+_paper_graph = None
 
 
 # Chon agent truc tiep tren UI (port tu nhanh 14/10): moi agent -> vai tro model trong
@@ -129,10 +132,14 @@ def _get_research_graph():
 
 
 def _get_supervisor_graph():
-    """Supervisor build_all_agents() ben trong no, KHONG dung chung cache
-    _vision_graph/_research_graph o tren - hai bo nho doc lap, binh thuong,
-    chi ton them mot lan build LLM client cho cac agent con cua supervisor."""
-    global _supervisor_graph
+    """Mỗi phạm vi có graph riêng. Ngữ cảnh đính kèm chỉ tồn tại trong một lượt."""
+    global _supervisor_graph, _paper_graph
+    if settings.app_scope_hop_le() == "papers":
+        if _paper_graph is None:
+            from app.agents.supervisor.papers import build_paper_supervisor
+
+            _paper_graph = build_paper_supervisor()
+        return _paper_graph
     if _supervisor_graph is None:
         from app.agents.supervisor import build_supervisor
 
@@ -582,6 +589,12 @@ def _lich_su_cho_graph(
     anh_con_nho = anh_con_nho or set()
     tat_ca = store.lay_tin_nhan(conversation_id)
     gan_nhat = tat_ca[-(so_luot * 2) :]
+    bao_cao = None
+    if settings.app_scope_hop_le() == "papers":
+        bao_cao = next((m for m in reversed(tat_ca) if m.get("role") == "assistant"
+                        and (m.get("extras") or {}).get("papers")), None)
+        if bao_cao and bao_cao not in gan_nhat:
+            gan_nhat = [bao_cao, *gan_nhat]
 
     ket_qua: List[dict] = []
     for m in gan_nhat:
@@ -597,7 +610,8 @@ def _lich_su_cho_graph(
             elif so_anh is None and duong_dan and Path(duong_dan).exists():
                 noi_dung = f"{noi_dung}\nImage: {duong_dan}"
         else:
-            noi_dung = _rut_gon_tra_loi_cu(noi_dung)
+            context = previous_report_context(m["extras"]) if m is bao_cao else ""
+            noi_dung = context or _rut_gon_tra_loi_cu(noi_dung)
         ket_qua.append({"role": m["role"], "content": noi_dung})
     return ket_qua
 
@@ -819,6 +833,7 @@ def config():
     return {
         "config": settings.mo_ta_cau_hinh(),
         # Web UI doc 2 truong nay de bat/tat nut chon che do tra cuu.
+        "app_scope": settings.app_scope_hop_le(),
         "research_arch": settings.research_arch,
         "research_mode": settings.research_mode,
     }
@@ -1260,7 +1275,7 @@ def get_agent_options():
 
 @app.post("/api/ask")
 def ask_supervisor(
-    question: str = Form(..., description="Cau hoi bat ky - supervisor tu chon agent con phu hop"),
+    question: str = Form("", description="Cau hoi bat ky - supervisor tu chon agent con phu hop"),
     user_id: str = Form("", description="Id ngau nhien trinh duyet tu sinh, de tach lich su"),
     conversation_id: str = Form("", description="De trong = mo hoi thoai moi"),
     project_id: str = Form("", description="Chi dung khi mo hoi thoai moi: tao luon trong project nay"),
@@ -1273,6 +1288,7 @@ def ask_supervisor(
     files: List[UploadFile] = File(
         None, description=f"Nhieu anh trong MOT tin nhan (vd de so sanh), toi da {SO_ANH_MOI_LUOT_TOI_DA}"
     ),
+    pdf: List[UploadFile] = File(None, description="Một file PDF, tối đa 15 MB"),
     video_frames: List[UploadFile] = File(
         None, description="Khung hinh cua video ngan, TRINH DUYET da tach san (toi da 8, rai deu)"
     ),
@@ -1299,6 +1315,14 @@ def ask_supervisor(
     che_do = research_mode.strip().lower()
     if che_do and che_do not in RESEARCH_MODES:
         raise HTTPException(status_code=400, detail=f"research_mode phai la mot trong {list(RESEARCH_MODES)}")
+    papers = settings.app_scope_hop_le() == "papers"
+    # Nhận dạng danh sách để phát hiện cả trường multipart pdf gửi lặp.
+    if pdf and not papers:
+        raise HTTPException(400, "Hãy dùng chức năng đọc tài liệu để gửi PDF.")
+    if pdf and len(pdf) > 1:
+        raise HTTPException(400, "Mỗi lần gửi một file PDF nhé.")
+    if papers:
+        agent, model = "supervisor", ""
     agent = (agent or "supervisor").strip()
     if agent not in _AGENT_MODEL_ROLES:
         raise HTTPException(
@@ -1312,6 +1336,17 @@ def ask_supervisor(
     luu_lich_su = bool(uid)
     hoi_thoai: Optional[dict] = None
     tai_len = [f for f in [file, *(files or [])] if f is not None and f.filename]
+    if papers:
+        if video_frames or any((f.content_type or "").startswith("video/") or
+                               Path(f.filename).suffix.lower() in {".mp4", ".mov", ".webm"} for f in tai_len):
+            raise HTTPException(400, "Chế độ tìm bài báo chưa nhận video.")
+        if len(tai_len) > 3:
+            raise HTTPException(400, "Mỗi lần gửi tối đa 3 hình.")
+        if not question.strip() and (pdf or tai_len):
+            target = "hình và file PDF này" if pdf and tai_len else "file PDF này" if pdf else "hình này"
+            question = f"Tìm các bài báo liên quan đến {target}."
+    if not question.strip():
+        raise HTTPException(422, "Hãy nhập câu hỏi hoặc đính kèm tài liệu.")
     if len(tai_len) > SO_ANH_MOI_LUOT_TOI_DA:
         raise HTTPException(
             status_code=400, detail=f"Toi da {SO_ANH_MOI_LUOT_TOI_DA} anh trong mot tin nhan."
@@ -1333,7 +1368,10 @@ def ask_supervisor(
         if len(thoi_diem_video) != len(khung_video):
             thoi_diem_video = [float(i) for i in range(len(khung_video))]
 
+    pdf_path = None
     try:
+        if pdf:
+            pdf_path = save_pdf(pdf[0], UPLOAD_DIR)
         for f in tai_len:
             saved_paths.append(_save_upload(f))
         # Anh "chinh" cua luot: dung cho khung YOLO ve len anh (chi khi gui MOT anh).
@@ -1372,7 +1410,21 @@ def ask_supervisor(
         bo_giai: Optional[image_memory.BoGiaiAnh] = None
         ho_so_moi: List[Optional[dict]] = []
         message = question
-        if luu_lich_su or len(saved_paths) > 1:
+        findings = []
+        if papers:
+            run_config["configurable"].update(
+                image_paths=[str(p) for p in saved_paths],
+                pdf_path=str(pdf_path) if pdf_path else None,
+                figure_findings=findings,
+            )
+            if saved_paths:
+                message += f"\n[ATTACHED: {len(saved_paths)} image(s)]"
+            if pdf_path:
+                message += "\n[ATTACHED: 1 PDF]"
+            if luu_lich_su:
+                bo_giai = image_memory.BoGiaiAnh(conversation_id or None, ds_anh, UPLOAD_DIR)
+                run_config["configurable"]["image_resolver"] = bo_giai
+        elif luu_lich_su or len(saved_paths) > 1:
             # Nguoi co lich su: anh duoc goi bang bi danh IMG<n>. Supervisor chi
             # can chep 4-5 ky tu thay vi mot duong dan file dai, va anh cu da bi
             # don khoi o dia van dung lai duoc tu database khi can.
@@ -1480,13 +1532,13 @@ def ask_supervisor(
         else:
             graph = _get_supervisor_graph()
         # chay_graph = graph.invoke, tru khi dang chay qua /api/ask_stream (stream token).
-        result = streaming.chay_graph(
-            graph, {"messages": lich_su + [{"role": "user", "content": message}]}, run_config
-        )
+        inputs = {"messages": lich_su + [{"role": "user", "content": message}]}
+        # SSE vẫn giữ kết nối, nhưng chỉ gửi báo cáo hoàn chỉnh trong chế độ papers.
+        result = graph.invoke(inputs, config=run_config) if papers else streaming.chay_graph(graph, inputs, run_config)
         answer = _final_answer(result)
         if not answer.strip():
             _ghi_log_tra_loi_rong(result, len(lich_su))
-        if not answer.strip() and lich_su and not _tool_messages(result):
+        if not papers and not answer.strip() and lich_su and not _tool_messages(result):
             # Supervisor tra RONG ma chua goi tool nao (chua ton luot Gemini): gan nhu
             # luon la do lich su qua dai. Thu lai MOT lan chi voi luot gan nhat.
             result = streaming.chay_graph(
@@ -1501,8 +1553,19 @@ def ask_supervisor(
             agents_used, agent_answers = _extract_agent_trace(result)
         else:
             agents_used, agent_answers = [agent], {}
-        answer = bu_danh_sach_nguon(answer, result)
-        nguon_rut = kiem_tra_nguon_rut(answer, tool_outputs, result)
+        nguon_rut = []
+        report = {}
+        if papers:
+            report = report_response(_tool_messages(result), answer, che_do or settings.research_mode)
+            answer = report.pop("answer")
+            ho_so_moi = [{} for _ in saved_paths]
+            if len(saved_paths) == 1 and len(findings) == 1:
+                figure = findings[0]
+                ho_so_moi[0] = {"subject": figure.title or figure.kind, "topic": "chart",
+                                "notes": list(figure.highlights[:3])}
+        else:
+            answer = bu_danh_sach_nguon(answer, result)
+            nguon_rut = kiem_tra_nguon_rut(answer, tool_outputs, result)
         if nguon_rut:
             answer = answer.rstrip() + "\n\n" + CANH_BAO_NGUON_RUT.format(n=len(nguon_rut))
         if not answer.strip():
@@ -1521,14 +1584,16 @@ def ask_supervisor(
         if "research_agent" in agents_used and settings.research_arch == "topics":
             # Che do THUC SU da dung cho luot nay (de UI hien, va de kiem chung nut chon).
             response["research_mode"] = che_do or settings.research_mode
-        if agent_answers:
+        if papers:
+            response.update(report)
+        elif agent_answers:
             response["agent_answers"] = agent_answers
         _extract_vision_extras(tool_outputs, response)
         _research_extras(result, answer, response)
         _so_sanh_extras(result, response)
         if ket_video is not None:
             response["video"] = _video_cho_ui(ket_video, duong_dan_khung, video_duration)
-        elif "compared_images" not in response:
+        elif not papers and "compared_images" not in response:
             _bo_sung_khung_yolo(saved_path, question, response)
 
         warnings = [
@@ -1536,7 +1601,7 @@ def ask_supervisor(
             for name, text in tool_outputs.items()
             if text.startswith("ERROR:")
         ]
-        if warnings:
+        if warnings and not papers:
             response["warnings"] = warnings
 
         ma_luot = (request_id or "").strip()[:80]
@@ -1559,7 +1624,7 @@ def ask_supervisor(
                 saved_paths,
                 bo_giai,
                 ds_anh,
-                tool_outputs.get("vision_agent_tool", ""),
+                "" if papers else tool_outputs.get("vision_agent_tool", ""),
                 ho_so_moi,
             )
             if saved_paths:
@@ -1595,6 +1660,9 @@ def ask_supervisor(
         raise
     except Exception as exc:  # noqa: BLE001
         raise HTTPException(status_code=502, detail=_loi_ro_rang(exc)) from exc
+    finally:
+        if pdf_path:
+            pdf_path.unlink(missing_ok=True)
 
 
 @app.post("/api/ask_stream")
@@ -1617,6 +1685,24 @@ async def ask_supervisor_stream(request: Request, authorization: Optional[str] =
 
     kw: dict = {}
     try:
+        papers = settings.app_scope_hop_le() == "papers"
+        question = form.get("question")
+        attachments = any(hasattr(form.get(k), "filename") for k in ("pdf", "file", "files"))
+        if not (isinstance(question, str) and question.strip()) and not (papers and attachments):
+            raise HTTPException(422, "Hãy nhập câu hỏi hoặc đính kèm tài liệu.")
+        pdf_files = form.getlist("pdf")
+        if len(pdf_files) > 1:
+            raise HTTPException(400, "Mỗi lần gửi một file PDF nhé.")
+        if pdf_files and (getattr(pdf_files[0], "size", 0) or 0) > MAX_PDF_BYTES:
+            raise HTTPException(413, "PDF tối đa 15 MB.")
+        if papers:
+            if form.getlist("video_frames"):
+                raise HTTPException(400, "Chế độ tìm bài báo chưa nhận video.")
+            images = form.getlist("file") + form.getlist("files")
+            if len(images) > 3:
+                raise HTTPException(400, "Mỗi lần gửi tối đa 3 hình.")
+            if any((getattr(f, "size", 0) or 0) > MAX_UPLOAD_BYTES for f in images):
+                raise HTTPException(413, "Mỗi ảnh tối đa 8 MB.")
         for ten, ts in inspect.signature(ask_supervisor).parameters.items():
             mac_dinh = ts.default
             if isinstance(mac_dinh, fa_params.Header):

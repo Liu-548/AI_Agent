@@ -113,7 +113,7 @@ def _doi_link_arxiv(url: str) -> str:
     return f"https://arxiv.org/pdf/{khop.group(1)}" if khop else url
 
 
-def tai_url(url: str):
+def tai_url(url: str, *, head_bytes: int = 0, timeout: float = 20):
     """GET có kiểm SSRF từng chặng + giới hạn dung lượng. Trả (url cuối, content-type, bytes)."""
     from urllib.parse import urljoin
 
@@ -124,7 +124,7 @@ def tai_url(url: str):
     for _ in range(_SO_LAN_CHUYEN_HUONG + 1):
         _kiem_tra_url(url)
         r = requests.get(
-            url, stream=True, timeout=20, allow_redirects=False,
+            url, stream=True, timeout=timeout, allow_redirects=False,
             headers={"User-Agent": settings.wikipedia_user_agent},
         )
         if r.is_redirect:
@@ -137,6 +137,10 @@ def tai_url(url: str):
         du_lieu = bytearray()
         for khoi in r.iter_content(64 * 1024):
             du_lieu.extend(khoi)
+            if head_bytes and len(du_lieu) >= head_bytes:
+                r.close()
+                del du_lieu[head_bytes:]
+                break
             if len(du_lieu) > MAX_BYTES_TAI_LIEU:
                 r.close()
                 raise LoiTaiLieu("Tài liệu lớn quá 15MB.")

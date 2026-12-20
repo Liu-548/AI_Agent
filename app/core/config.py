@@ -128,6 +128,13 @@ _TEN_BIEN_KEY = {
 
 @dataclass(frozen=True)
 class Settings:
+    app_scope: str = field(default_factory=lambda: _env("APP_SCOPE", "papers").lower())
+
+    def app_scope_hop_le(self) -> str:
+        if self.app_scope not in ("all", "papers"):
+            raise ValueError("APP_SCOPE phải là papers hoặc all.")
+        return self.app_scope
+
     # --- Nhà cung cấp mặc định (dùng khi MODEL_* không ghi tiền tố) ---
     llm_provider: str = field(default_factory=lambda: _env("LLM_PROVIDER", PROVIDER_GROQ).lower())
 

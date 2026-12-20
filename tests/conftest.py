@@ -17,6 +17,7 @@ import os
 
 # Mọi biến môi trường mà app/core/config.py đọc. Thêm biến mới -> thêm vào đây.
 APP_ENV_VARS = (
+    "APP_SCOPE",
     "LLM_API_KEY",
     "GEMINI_API_KEY",
     "GOOGLE_API_KEY",
@@ -86,5 +87,6 @@ _vo_hieu_hoa_dotenv()
 _xoa_bien_moi_truong_cua_du_an()
 # Test cũ kiểm tra đúng client gốc (ChatOpenAI / ChatGoogleGenerativeAI) mà get_llm
 # trả về -> tắt lớp model dự phòng. Test của lớp dự phòng tự bật lại bằng monkeypatch.
+os.environ["APP_SCOPE"] = "all"  # Bộ test cũ kiểm tra chế độ đa chức năng.
 os.environ["MODEL_FALLBACK"] = "off"
 os.environ["VIDEO_VERIFY"] = "off"  # test video tự bật lại khi cần

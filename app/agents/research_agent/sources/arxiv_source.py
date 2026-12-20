@@ -30,6 +30,7 @@ def parse_items(items: List[dict]) -> List[PaperRecord]:
                 published=published,
                 authors=[a.strip() for a in (it.get("authors") or "").split(",") if a.strip()],
                 venue="arXiv",
+                publication_type="preprint",
                 abstract=" ".join((it.get("summary") or "").split()) or None,
                 ids={"arxiv": ma} if ma else {},
                 url=entry_id or None,

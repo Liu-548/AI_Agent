@@ -17,6 +17,18 @@ services:
         value: "3.11"
       # sync:false = Render KHONG lay gia tri tu file nay, ban tu dien trong
       # dashboard. Khoa va chuoi ket noi khong bao gio duoc nam trong git.
+      - key: APP_SCOPE
+        value: papers
+      - key: OPENALEX_API_KEY
+        sync: false
+      - key: SEMANTIC_SCHOLAR_API_KEY
+        sync: false
+      - key: NCBI_API_KEY
+        sync: false
+      - key: OPENROUTER_API_KEY
+        sync: false
+      - key: MISTRAL_API_KEY
+        sync: false
       - key: GROQ_API_KEY
         sync: false
       - key: GEMINI_API_KEY

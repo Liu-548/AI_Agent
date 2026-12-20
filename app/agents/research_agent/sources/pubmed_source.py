@@ -52,6 +52,14 @@ def parse_efetch(root: ET.Element) -> List[PaperRecord]:
             if aid.get("IdType") == "doi" and _text(aid):
                 ids["doi"] = _text(aid).lower()
 
+        types = {_text(p) for p in bai.findall("./PublicationTypeList/PublicationType")}
+        links = {c.get("RefType") for c in art.findall("./MedlineCitation/CommentsCorrectionsList/CommentsCorrections")}
+        notices = {
+            "ExpressionOfConcernIn": "PubMed có thông báo quan ngại về bài này.",
+            "ErratumIn": "PubMed có đính chính. Cần kiểm tra nội dung đã sửa.",
+            "RetractionOf": "Đây là thông báo rút bài.",
+            "ErratumFor": "Đây là văn bản đính chính.",
+        }
         ket_qua.append(
             PaperRecord(
                 title=_text(bai.find("ArticleTitle")),
@@ -63,6 +71,11 @@ def parse_efetch(root: ET.Element) -> List[PaperRecord]:
                 url=f"https://pubmed.ncbi.nlm.nih.gov/{pmid}/" if pmid else None,
                 found_in=[NGUON],
                 rank=i,
+                retracted="Retracted Publication" in types or "RetractionIn" in links,
+                retraction_checked=True,
+                publication_type="preprint" if "Preprint" in types else (
+                    "journal" if "Journal Article" in types else ""),
+                alerts=tuple(text for key, text in notices.items() if key in links),
             )
         )
     return ket_qua

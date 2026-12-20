@@ -25,7 +25,7 @@ log = logging.getLogger(__name__)
 # Thứ tự ưu tiên khi gộp trường của cùng một bài từ nhiều nguồn (SPEC §5.3).
 THU_TU_UU_TIEN = ("arxiv", "crossref", "openalex", "semantic_scholar", "pubmed")
 # Thứ tự ưu tiên khi chọn nhãn để trích dẫn (SPEC §5.6).
-THU_TU_NHAN = ("arxiv", "doi", "pmid", "openalex", "s2")
+THU_TU_NHAN = ("arxiv", "doi", "pmid", "openalex", "s2", "pmc")
 
 _TRE_KHI_THU_LAI = 2.0  # giây, chờ trước lần thử lại duy nhất
 _KHOA_BI_MAT = ("api_key", "x-api-key")
@@ -55,6 +55,20 @@ class PaperRecord:
     found_in: List[str] = field(default_factory=list)  # các nguồn đã trả về bài này
     rank: int = 0  # vị trí (0 = đầu) trong danh sách của nguồn; gộp thì lấy vị trí tốt nhất
     retracted: bool = False  # nguồn báo bài đã bị rút
+    publication_type: str = ""
+    retraction_checked: bool = False
+    alerts: tuple[str, ...] = ()
+    evidence: list[dict] = field(default_factory=list)
+    matched_caption: str = ""
+    publisher_status: str = ""
+
+    def source_evidence(self) -> list[dict]:
+        """Lưu dấu vết trước khi gộp để không gán mã/trích dẫn của nguồn A cho B."""
+        if self.evidence:
+            return self.evidence
+        return [dict(source=self.found_in[0] if len(self.found_in) == 1 else "",
+                     ids=dict(self.ids), citations=self.citations, year=self.year,
+                     publication_type=self.publication_type, checked=self.retraction_checked)]
 
     def primary_label(self) -> str:
         """Nhãn dùng để trích dẫn, kèm ngoặc vuông. '' nếu bài không có mã nào."""
@@ -192,6 +206,13 @@ def _gop(nhom: List[PaperRecord]) -> PaperRecord:
     dem = [r.citations for r in nhom if r.citations is not None]
     kq.citations = max(dem) if dem else None
     kq.rank = min(r.rank for r in nhom)
+    kq.evidence = []
+    for r in nhom:
+        for entry in r.source_evidence():
+            if entry not in kq.evidence:
+                kq.evidence.append(entry)
+    kq.alerts = tuple(dict.fromkeys(a for r in nhom for a in r.alerts))
+    kq.retraction_checked = any(r.retraction_checked for r in nhom)
     kq.retracted = any(r.retracted for r in nhom)  # MỘT nguồn báo rút là đủ
     return kq
 

@@ -22,6 +22,16 @@ class FigureFindings:
     concepts: Tuple[str, ...] = ()      # "lạm phát (inflation)"
     keywords_en: Tuple[str, ...] = ()   # cụm từ tiếng Anh dùng để tìm
     doi: str = ""                       # chỉ điền khi DOI in rõ trong hình
+    paper_title: str = ""
+    authors: Tuple[str, ...] = ()
+    year: Optional[int] = None
+    arxiv_id: str = ""
+    pmid: str = ""
+    abstract_excerpt: str = ""
+    chart_notes: Tuple[str, ...] = ()
+    extra_tables: Tuple[str, ...] = ()
+    legend: Tuple[str, ...] = ()
+    comparisons: Tuple[str, ...] = ()
 
 
 @dataclass
@@ -43,6 +53,7 @@ class ReviewPaper:
     method: str = ""
     result: str = ""
     relation: str = ""
+    credibility: dict = field(default_factory=dict)
 
 
 @dataclass
@@ -62,3 +73,5 @@ class PaperReview:
     sources_failed: Dict[str, str] = field(default_factory=dict)   # tên nguồn -> mã lỗi
     removed_sentences: int = 0
     notes: List[str] = field(default_factory=list)                 # cảnh báo cần hiện
+    origin: dict = field(default_factory=dict)
+    visual_only: bool = False

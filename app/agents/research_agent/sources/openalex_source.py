@@ -19,7 +19,7 @@ NGUON = "openalex"
 URL = "https://api.openalex.org/works"
 CHON_TRUONG = (
     "id,doi,display_name,publication_year,publication_date,authorships,"
-    "primary_location,cited_by_count,abstract_inverted_index,ids,is_retracted"
+    "primary_location,cited_by_count,abstract_inverted_index,ids,is_retracted,type"
 )
 _ARXIV_RE = re.compile(r"arxiv\.org/abs/([^\s?#]+)", re.IGNORECASE)
 
@@ -68,7 +68,10 @@ def parse_work(w: dict, rank: int = 0) -> PaperRecord:
         url=(f"https://doi.org/{doi}" if doi else vi_tri_chinh.get("landing_page_url")),
         found_in=[NGUON],
         rank=rank,
-        retracted=bool(w.get("is_retracted")),
+        retracted=w.get("is_retracted") is True,
+        retraction_checked=type(w.get("is_retracted")) is bool,
+        publication_type=(w.get("type") if w.get("type") not in ("article", None)
+                          else (vi_tri_chinh.get("source") or {}).get("type") or ""),
     )
 
 

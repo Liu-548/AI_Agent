@@ -14,7 +14,7 @@ from __future__ import annotations
 
 import re
 import time
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import ThreadPoolExecutor, wait
 from concurrent.futures import TimeoutError as _HetGio
 from typing import Dict, List, Optional, Tuple
 
@@ -143,6 +143,68 @@ def _tim_nguon_co_tran(ten: str, ham, q: str, limit: int, con_lai: float):
         return tuong_lai.result(timeout=max(0.1, min(TRAN_GIAY_MOT_NGUON, con_lai)))
     except _HetGio:
         return [], f"{ten.upper()}_TIMEOUT"
+
+
+def publisher_status(doi: str, title: str) -> str:
+    """Chỉ kiểm tra tiêu đề bài ở trang đích DOI. Không dò từ 'retracted' trong toàn văn."""
+    from urllib.parse import quote
+    from app import tien_ich_ai
+
+    try:
+        url = "https://doi.org/" + quote(doi, safe="/")
+        _, mime, raw = tien_ich_ai.tai_url(url, head_bytes=128 * 1024, timeout=4)
+        if "html" not in mime:
+            return "unavailable"
+        heading, _ = tien_ich_ai.chu_tu_html(raw.decode("utf-8", "replace"))
+        flag = re.match(r"^\s*[\[(]?(?:retracted|withdrawn)\b[\s:.\])–—-]*", heading, re.I)
+
+        def clean(s):
+            return " ".join(re.findall(r"\w+", s.casefold()))
+
+        actual = clean(heading[flag.end():] if flag else heading)
+        expected = clean(title)
+        if not expected or not (actual == expected or actual.startswith(expected + " ")):
+            return "unavailable"
+        return "retracted" if flag else "matched"
+    except Exception:
+        return "unavailable"
+
+
+def screen_publishers(records, seconds=12):
+    """Chỉ tra các DOI được chọn, không để một trang chậm chặn cả lượt."""
+    jobs = {}
+    for record in records:
+        doi = record.ids.get("doi", "")
+        if doi and not record.publisher_status:
+            jobs.setdefault(doi, record)
+    pending = {doi: _POOL_NGUON.submit(publisher_status, doi, r.title) for doi, r in jobs.items()}
+    done, late = wait(pending.values(), timeout=seconds)
+    for task in late:
+        task.cancel()
+    for r in records:
+        job = pending.get(r.ids.get("doi"))
+        if job:
+            r.publisher_status = job.result() if job in done else "unavailable"
+            if r.publisher_status == "retracted":
+                r.retracted = True
+
+
+def search_identity_sources(requests, seconds=10):
+    """Một hạn chờ chung cho các truy vấn nhận diện, dùng chung giới hạn luồng."""
+    jobs = {name: _POOL_NGUON.submit(_tim_nguon, name, mod, query, 6)
+            for name, mod, query in requests}
+    done, _ = wait(jobs.values(), timeout=seconds)
+    results, failed = [], []
+    for name, job in jobs.items():
+        if job not in done:
+            job.cancel()
+            failed.append(name)
+            continue
+        rows, error = job.result()
+        if error:
+            failed.append(name)
+        results.extend(r for r in rows if r.title and r.primary_label())
+    return results, failed
 
 
 def make_paper_tools(budget: SearchBudget, profile: SearchProfile) -> list:

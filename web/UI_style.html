@@ -895,9 +895,51 @@ body.gon .route,body.gon .agent-note{display:none;}
   .send{width:44px;height:44px;min-width:44px;}
   .md .copy-code{padding:6px 10px;}
 }
+.scope-papers :is(.agent-picker,#btn-sau,#btn-review,.tv-chon,.tv-ss,.all-only),
+body:not(.scope-papers) .papers-only{display:none!important;}
+.scope-papers .welcome .suggests{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));max-width:490px;margin:auto;}
+.scope-papers .suggest{text-align:left;justify-content:flex-start;}
+.scope-papers .filechip{max-width:100%;box-sizing:border-box;}
+.scope-papers .filechip .fc-ds{min-width:0;}
+.scope-papers .filechip #filechip-name{flex:1;min-width:0;}
+.scope-papers :is(.turn,.answer,.md,.thread,.composer-inner){min-width:0;overflow-wrap:anywhere;}
+.scope-papers .md .tbl{max-width:100%;}
+.scope-papers .md .measurements :is(td,th){min-width:0;white-space:nowrap;}
+.scope-papers .md .measurements :is(td,th):first-child{position:sticky;left:0;min-width:115px;max-width:145px;white-space:normal;overflow-wrap:break-word;}
+.scope-papers .md .measurements td:first-child{background:var(--surface);}
+.scope-papers .md .measurements{max-height:min(64vh,520px);scrollbar-gutter:stable;}
+.scope-papers .md .measurements th{position:sticky;top:0;z-index:1;}
+.scope-papers .md .measurements th:first-child{z-index:2;}
+.scope-papers .md .tbl-hint{font-size:12px;color:var(--muted);margin:4px 0 6px;}
+.scope-papers .md .tbl:focus-visible{outline:2px solid var(--accent);outline-offset:1px;}
+.scope-papers .md .compact th{white-space:normal;}
+.scope-papers .md .compact :is(td,th){min-width:0;overflow-wrap:anywhere;}
+.scope-papers .md table{min-width:100%;}
+.scope-papers .md :is(td,th):has(a:not(.cite)){min-width:215px;}
+.scope-papers .md td a{word-break:normal;}
+.scope-papers .md th{white-space:nowrap;}
+.scope-papers .welcome h1{text-wrap:balance;}
+.scope-papers .tv-ghichu{display:none;}
+.paper-card{border:1px solid var(--border);border-radius:12px;margin:10px 0;padding:12px 14px;}
+.paper-card summary{cursor:pointer;font-weight:600;color:var(--text);line-height:1.45;}
+.paper-card[open] summary{margin-bottom:10px;}
+.paper-card summary:hover{color:var(--accent);}
+.paper-evidence{display:inline-block;margin-left:8px;padding:2px 8px;border:1px solid var(--border);border-radius:8px;font-size:.8em;font-weight:500;}
+.paper-evidence[data-level="corroborated"]{color:var(--accent);}
+.paper-evidence[data-level="warning"],.paper-evidence[data-level="retracted"]{background:#fff1d6;color:#783d00;}
+@media(max-width:480px){
+  .scope-papers .welcome .suggests{gap:7px;}
+  .scope-papers .suggest{white-space:normal;padding:10px;line-height:1.4;}
+  .scope-papers .bar{flex-wrap:wrap;align-items:center;}
+  .scope-papers .bar textarea{min-width:0;order:-1;flex:1 0 100%;padding:6px 7px;font-size:16px;}
+  .scope-papers .bar .send{margin-left:auto;}
+  .scope-papers .bar textarea::placeholder{font-size:14px;}
+  .scope-papers .filechip #filechip-name{max-width:74px;}
+  .scope-papers .cho-buoc .ag{display:none;}
+}
 </style>
 </head>
-<body class="sidebar-hidden">
+<body class="sidebar-hidden scope-papers">
 <script>
 /* URL xem truoc cua cac anh dang dinh kem (xem veChip...). */
 let urlChipCu = [];
@@ -1039,9 +1081,17 @@ let urlChipCu = [];
           <path d="M12 5.3v3.4M9.6 13.6 5.5 16M14.4 13.6l4.1 2.4"/>
         </svg>
       </div>
-      <h1>Hỏi một câu, Supervisor lo phần còn lại</h1>
-      <p>Bạn muốn biết điều gì?</p>
-      <div class="suggests">
+      <h1 class="papers-only">Tìm bài báo khoa&nbsp;học từ một gợi ý nhỏ</h1>
+      <p class="papers-only">Nhập từ khóa, gửi biểu đồ, dán DOI hoặc đính kèm PDF</p>
+      <div class="suggests papers-only">
+        <button class="suggest" type="button" data-q="Bụi mịn PM2.5 ảnh hưởng thế nào đến phổi trẻ em?"><span class="dot" style="background:var(--research)"></span>Tìm theo từ khóa</button>
+        <button class="suggest" type="button" data-need-image="1" data-q="Tìm bài báo giải thích các điểm nổi bật trong biểu đồ này"><span class="dot" style="background:var(--vision)"></span>Tìm từ biểu đồ</button>
+        <button class="suggest" type="button" data-q="Tìm các bài liên quan đến https://arxiv.org/abs/2104.09864"><span class="dot" style="background:var(--supervisor)"></span>Tìm bài tương tự</button>
+        <button class="suggest" type="button" data-q="Tìm tài liệu cho đề cương sau: "><span class="dot" style="background:var(--accent)"></span>Tìm từ đề cương</button>
+      </div>
+      <h1 class="all-only">Hỏi một câu, Supervisor lo phần còn lại</h1>
+      <p class="all-only">Bạn muốn biết điều gì?</p>
+      <div class="suggests all-only">
         <button class="suggest" type="button" data-q="Rotary positional encoding là gì và bài báo nào giới thiệu nó?">
           <span class="dot" style="background:var(--research)"></span>Rotary positional encoding là gì?
         </button>
@@ -1064,17 +1114,17 @@ let urlChipCu = [];
       <div class="filechip" id="filechip">
         <div class="fc-ds" id="filechip-ds"></div>
         <span id="filechip-name"></span>
-        <button type="button" id="filechip-remove" title="Bỏ tất cả ảnh">
+        <button type="button" id="filechip-remove" title="Bỏ tất cả tệp">
           <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M18 6 6 18M6 6l12 12"/></svg>
         </button>
       </div>
-      <div class="chips-anh" id="chips-anh" aria-label="Gợi ý cho ảnh này"></div>
+      <div class="chips-anh" id="chips-anh" aria-label="Gợi ý cho tệp đính kèm"></div>
       <form class="bar" id="form">
-        <button type="button" class="icon-btn" id="btn-attach" title="Đính kèm ảnh, video hoặc PDF">
+        <button type="button" class="icon-btn" id="btn-attach" title="Đính kèm ảnh hoặc PDF">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21.4 11.1 12.3 20a5.5 5.5 0 0 1-7.8-7.8l9.2-9.1a3.7 3.7 0 1 1 5.2 5.2l-9.2 9.1a1.8 1.8 0 1 1-2.6-2.6l8.5-8.4"/></svg>
         </button>
-        <input type="file" id="file-input" accept="image/png,image/jpeg,image/webp,image/bmp,video/mp4,video/webm,video/quicktime,application/pdf,.pdf" multiple hidden>
-        <textarea id="question" rows="1" placeholder="Nhắn cho Supervisor..."></textarea>
+        <input type="file" id="file-input" accept="image/png,image/jpeg,image/webp,image/bmp,application/pdf,.pdf" multiple hidden>
+        <textarea id="question" rows="1" placeholder="Từ khóa, câu hỏi, DOI hoặc đề cương…"></textarea>
         <select id="research-mode" class="mode-select" aria-label="Chế độ tra cứu" title="Chế độ tra cứu của Research Agent">
           <option value="eco">Tiết kiệm</option>
           <option value="standard">Chuẩn</option>
@@ -1228,6 +1278,7 @@ const MODE_LABEL = { eco: "Tiết kiệm", standard: "Chuẩn", full: "Đầy đ
 
 const LS_TOKEN = "vaai_token";
 
+let papersMode = true;
 const state = {
   tvChon: new Set(),   // so thu tu cac anh dang chon de so sanh (thu vien anh)
   userId: "",
@@ -1516,10 +1567,14 @@ function renderMd(raw, linkMap) {
     const hang = bang.map(tachHang);
     const coDauDe = hang.length > 1 && hang[1].every((c) => /^:?-+:?$/.test(c));
     const dong = (cells, tag) => "<tr>" + cells.map((c) => "<" + tag + ">" + c + "</" + tag + ">").join("") + "</tr>";
+    const chart = coDauDe && hang[0].slice(0, 3).join("|") === "Chuỗi|X|Giá trị";
     let h = "<table>";
     if (coDauDe) { h += "<thead>" + dong(hang[0], "th") + "</thead>"; hang.splice(0, 2); }
     h += "<tbody>" + hang.map((r) => dong(r, "td")).join("") + "</tbody></table>";
-    out.push('<div class="tbl">' + h + "</div>");
+    const wide = hang.some(row => row.length > 4);
+    if (wide) out.push('<div class="tbl-hint">Cuộn ngang trong bảng để xem các cột bên phải →</div>');
+    const kind = chart ? ' measurements' : wide ? '' : ' compact';
+    out.push('<div class="tbl' + kind + '"' + (wide ? ' tabindex="0" role="region" aria-label="Bảng cuộn ngang"' : '') + '>' + h + "</div>");
     bang = [];
   };
 
@@ -2121,7 +2176,7 @@ function htmlTraLoi(answer, extras, anhNguon) {
       '<span class="who">' + (AGENT_LABEL[n] || n) + "</span>" + renderMd(tra[n], e.link_map) + "</div>";
   });
 
-  html += '<div class="answer"><div class="who">Supervisor' +
+  html += '<div class="answer"><div class="who">' + (e.visual_only ? "Phân tích hình" : e.papers?.length ? "Báo cáo" : e.origin ? "Đối chiếu nguồn" : "Supervisor") +
     '<button class="copy" type="button" data-copy="1">Sao chép</button></div>' +
     '<div class="md">' + (renderMd(answer, e.link_map) || "<p>(không có nội dung trả về)</p>") + "</div>" +
     '<div class="ans-tools">' +
@@ -2150,6 +2205,41 @@ function htmlTraLoi(answer, extras, anhNguon) {
   return html;
 }
 
+/* Chỉ gom phần tóm tắt. Bảng và tài liệu tham khảo vẫn hiện để tra cứu. */
+function ganTheBaiBao(turn, papers) {
+  if (!papers?.length) return;
+  const md = turn.querySelector(".answer .md");
+  if (!md) return;
+  const section = [...md.querySelectorAll("h3")].find(h => h.textContent.trim() === "Tóm tắt từng bài");
+  if (!section) return;
+  const heads = [];
+  for (let el = section.nextElementSibling; el && el.tagName !== "H3"; el = el.nextElementSibling) {
+    if (el.tagName === "H4") heads.push(el);
+  }
+  if (heads.length !== papers.length) return;
+  md.fullText = md.innerText;
+  heads.forEach((head, i) => {
+    const card = document.createElement("details");
+    card.className = "paper-card";
+    card.open = i === 0;
+    const title = document.createElement("summary");
+    title.textContent = head.textContent;
+    const evidence = papers[i].credibility;
+    if (evidence?.label) {
+      const badge = document.createElement("span");
+      badge.className = "paper-evidence";
+      badge.dataset.level = evidence.level;
+      badge.textContent = evidence.label;
+      title.append(badge);
+    }
+    card.append(title);
+    head.replaceWith(card);
+    while (card.nextElementSibling && !card.nextElementSibling.matches("h3,h4")) {
+      card.append(card.nextElementSibling);
+    }
+  });
+}
+
 function renderTinNhan(messages) {
   const thread = $("thread");
   thread.innerHTML = "";
@@ -2171,6 +2261,7 @@ function renderTinNhan(messages) {
       canhNhanKhung(turn);
       /* Bao cao chuyen sau: server luu ca file .md trong extras -> mo lai van tai duoc. */
       const exA = m.extras || {};
+      ganTheBaiBao(turn, exA.papers);
       if (exA.markdown) themNutTaiBaoCao(turn, exA.markdown, exA.filename);
       turn = null;
     }
@@ -2263,14 +2354,32 @@ const CHO_RS_BUOC = [
 ];
 const CHO_RS_MOC = [0, 2500, 9000, 18000];
 
-function htmlChoResearch() {
+function htmlChoResearch(hasImage = false, hasPDF = false) {
+  const imageTask = papersMode && hasImage && !hasPDF;
+  const agent = imageTask ? "Vision" : "Research Agent";
+  const steps = imageTask ? [
+    {ten: "Đọc hình khoa học", ag: "Vision"},
+    {ten: "Nhận diện nội dung", ag: "Nhãn và chú thích"},
+    {ten: "Phân tích theo yêu cầu", ag: "Đối chiếu"},
+    {ten: "Trình bày kết quả", ag: "Báo cáo"},
+  ] : papersMode && hasPDF ? [
+    {ten: "Đọc tài liệu PDF", ag: "PDF"},
+    {ten: "Xác định bài báo", ag: "Tiêu đề và mã bài"},
+    {ten: "Tra cứu nguồn", ag: "Nguồn học thuật"},
+    {ten: "Chuẩn bị kết quả", ag: "Báo cáo"},
+  ] : papersMode ? [
+    {ten: hasImage ? "Đọc hình khoa học" : "Xác định chủ đề", ag: hasImage ? "Vision" : "Từ khóa"},
+    {ten: "Tìm bài báo", ag: "Nguồn học thuật"},
+    {ten: "Chọn bài phù hợp", ag: "Độ liên quan"},
+    {ten: "Tóm tắt và tổng hợp", ag: "Báo cáo"},
+  ] : CHO_RS_BUOC;
   const tick = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg>';
-  const li = CHO_RS_BUOC.map((b, i) =>
+  const li = steps.map((b, i) =>
     '<li class="' + (i === 0 ? "dang" : "") + '"><span class="ic">' + tick + '</span><span class="tx">' + b.ten +
     '</span><span class="ag">' + b.ag + "</span></li>").join("");
-  return '<div class="cho cho-rs" role="status" aria-live="polite" aria-label="Research Agent đang làm việc">' +
+  return '<div class="cho cho-rs" role="status" aria-live="polite" aria-label="' + agent + ' đang làm việc">' +
     '<div class="cho-bar" aria-hidden="true"><i></i></div>' +
-    '<div class="cho-rs-dau"><span class="pill research"><span class="led"></span>Research Agent</span>' +
+    '<div class="cho-rs-dau"><span class="pill research"><span class="led"></span>' + agent + '</span>' +
     '<span style="font-size:13px;color:var(--muted)">đang làm việc</span><span class="cho-phu"></span></div>' +
     '<ol class="cho-buoc">' + li + "</ol>" +
     '<div class="cho-xuong" aria-hidden="true"><span></span><span></span><span></span></div></div>';
@@ -2348,7 +2457,8 @@ function chayCho(cho, coAnh) {
 }
 
 /* Dua cau hoi + dinh kem cua mot luot da dung tro lai o nhap de sua. */
-function suaLaiCauHoi(cauHoi, dsFile, video) {
+function suaLaiCauHoi(cauHoi, dsFile, video, pdf) {
+  pdfDinhKem = pdf || null;
   const ta = $("question");
   ta.value = cauHoi || "";
   dsFileDinhKem = (dsFile || []).slice();
@@ -2378,9 +2488,9 @@ async function gui(cauHoi, dsFile, video, pdf, review) {
   document.querySelectorAll("#thread .goi-y").forEach((g) => g.remove());
   /* Che do chuyen sau chi cho cau hoi chu (khong anh): /api/deep_research tra bao cao .md. */
   /* Doc tai lieu (muc 8.1): dinh kem PDF, hoac cau hoi chu co link -> /api/read. */
-  const docTL = !review && (!!pdf || (!file && /https?:\/\/\S/i.test(cauHoi)));
+  const docTL = !papersMode && !review && (!!pdf || (!file && /https?:\/\/\S/i.test(cauHoi)));
   /* review (muc 8.4): { topic } -> /api/review gom nguon cua hoi thoai dang mo. */
-  const sau = !review && !file && !docTL && $("btn-sau").getAttribute("aria-pressed") === "true";
+  const sau = !papersMode && !review && !file && !docTL && $("btn-sau").getAttribute("aria-pressed") === "true";
   const thread = $("thread");
   const turn = document.createElement("div");
   turn.className = "turn";
@@ -2394,7 +2504,7 @@ async function gui(cauHoi, dsFile, video, pdf, review) {
     (anhTam ? '<img src="' + anhTam + '" alt="Ảnh đã gửi">' : "") +
     (dsAnhTam.length > 1 && !video ? '<div class="anh-luoi">' + dsAnhTam.map((u, i) =>
       '<figure><img src="' + u + '" alt="Ảnh đã gửi ' + (i + 1) + '"></figure>').join("") + "</div>" : "") + "</div>" +
-    (sau || laCauHoiResearch(cauHoi, file) ? htmlChoResearch() : htmlCho(dsAnhTam[0] || null));
+    (papersMode || sau || laCauHoiResearch(cauHoi, file) ? htmlChoResearch(!!file, !!pdf) : htmlCho(dsAnhTam[0] || null));
   thread.appendChild(turn);
   xuongCuoi();
 
@@ -2408,8 +2518,8 @@ async function gui(cauHoi, dsFile, video, pdf, review) {
   body.append("request_id", state.maLuot);
   if (state.currentId) body.append("conversation_id", state.currentId);
   else if (state.projectMoi) body.append("project_id", state.projectMoi);
-  if (pdf) body.append("file", pdf);
-  else if (video) {
+  if (pdf) body.append(papersMode ? "pdf" : "file", pdf);
+  if (video) {
     video.frames.forEach((f) => body.append("video_frames", f));
     body.append("video_times", JSON.stringify(video.times));
     body.append("video_duration", String(video.duration));
@@ -2418,7 +2528,7 @@ async function gui(cauHoi, dsFile, video, pdf, review) {
   const cheDo = $("research-mode");
   if (!cheDo.disabled || sau) body.append("research_mode", cheDo.value);
   if (review) body.append("topic", review.topic || "");
-  if (!sau && !docTL && !review) {
+  if (!papersMode && !sau && !docTL && !review) {
     const chonAgent = $("agent-select");
     body.append("agent", chonAgent.value || "supervisor");
     const mdl = chonAgent.selectedOptions[0] && chonAgent.selectedOptions[0].dataset.model;
@@ -2441,6 +2551,7 @@ async function gui(cauHoi, dsFile, video, pdf, review) {
     /* __videoUrl chi de ve giao dien luot nay (phat lai video goc), khong luu. */
     dots.outerHTML = htmlTraLoi(answer, video ? Object.assign({}, extras, { __videoUrl: video.url }) : extras, anhTam);
     kichHoatKhung(turn);
+    ganTheBaiBao(turn, data.papers);
     if (data.markdown) themNutTaiBaoCao(turn, data.markdown, data.filename);
     /* Server vua danh so cho anh nay -> hien "Anh N" duoi anh vua gui. */
     const anhVuaGui = turn.querySelector(".bubble-user > img");
@@ -2450,7 +2561,7 @@ async function gui(cauHoi, dsFile, video, pdf, review) {
       if (o) o.insertAdjacentHTML("beforeend", htmlSoAnh(so));
     });
     cuonLaiKhiAnhXong(turn);
-    if (!sau && !review && answer && !data.warnings) napGoiY(turn, cauHoi, answer);
+    if (!papersMode && !sau && !review && answer && !data.warnings) napGoiY(turn, cauHoi, answer);
 
     if (data.conversation_id && data.conversation_id !== state.currentId) {
       state.currentId = data.conversation_id;
@@ -2476,7 +2587,7 @@ async function gui(cauHoi, dsFile, video, pdf, review) {
       nutSua.type = "button";
       nutSua.className = "thu-lai sua";
       nutSua.textContent = "✎ Sửa câu hỏi";
-      nutSua.onclick = () => { turn.remove(); suaLaiCauHoi(cauHoi, dsFile, video); };
+      nutSua.onclick = () => { turn.remove(); suaLaiCauHoi(cauHoi, dsFile, video, pdf); };
       const nut = document.createElement("button");
       nut.type = "button";
       nut.className = "thu-lai";
@@ -2562,7 +2673,21 @@ const CHIP_VIDEO = [
   { nhan: "Đếm theo thời gian", q: "Đếm vật thể trong video theo thời gian: lúc nào nhiều nhất?", icon: "M3 3v18h18M7 15l4-4 3 3 5-6" },
   { nhan: "Có mấy người?", q: "Trong video có nhiều nhất bao nhiêu người cùng lúc, vào lúc nào?", icon: "M16 21v-2a4 4 0 0 0-8 0v2M12 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8z" },
 ];
-function chipDangDung() { return videoDinhKem ? CHIP_VIDEO : dsFileDinhKem.length > 1 ? CHIP_NHIEU_ANH : CHIP_ANH; }
+const CHIP_PAPERS = [
+  {nhan:"Chỉ phân tích hình", q:"Phân tích hình này, nêu các điểm nổi bật và lập bảng nếu có số liệu. Không cần tìm bài báo.", icon:CHIP_ANH[4].icon},
+  {nhan:"Tìm bài gốc", q:"Tìm bài báo gốc từ hình này và cho biết bằng chứng đối chiếu.", icon:CHIP_ANH[5].icon},
+  {nhan:"Giải thích điểm nổi bật", q:"Tìm bài báo giải thích các điểm nổi bật trong hình này.", icon:CHIP_ANH[4].icon},
+  {nhan:"Tìm nghiên cứu cùng chủ đề", q:"Tìm các nghiên cứu cùng chủ đề với hình này.", icon:CHIP_ANH[5].icon},
+  {nhan:"Bài mới từ 2022", q:"Tìm bài báo từ 2022 liên quan đến hình này.", icon:CHIP_ANH[3].icon},
+];
+const CHIP_PDF = [
+  {nhan:"Tìm nguồn bài gốc", q:"Tìm nguồn bài báo trong PDF này.", icon:CHIP_ANH[5].icon},
+  {nhan:"Tìm bài liên quan", q:"Tìm các bài báo liên quan đến PDF này.", icon:CHIP_ANH[3].icon},
+];
+function chipDangDung() {
+  if (papersMode && pdfDinhKem) return CHIP_PDF;
+  if (papersMode) return CHIP_PAPERS;
+  return videoDinhKem ? CHIP_VIDEO : dsFileDinhKem.length > 1 ? CHIP_NHIEU_ANH : CHIP_ANH; }
 function veChipAnh() {
   $("chips-anh").innerHTML = chipDangDung().map((c, i) =>
     '<button type="button" class="chip-nhanh" data-chip="' + i + '"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" ' +
@@ -2572,8 +2697,9 @@ function veChipAnh() {
 
 function capNhatChipAnh() {
   const hop = $("chips-anh");
-  hop.classList.toggle("show", !!fileDinhKem && !state.sending);
-  if (!fileDinhKem) hop.querySelectorAll(".chip-nhanh").forEach((b) => b.classList.remove("on"));
+  const attached = !!fileDinhKem || (papersMode && !!pdfDinhKem);
+  hop.classList.toggle("show", attached && !state.sending);
+  if (!attached) hop.querySelectorAll(".chip-nhanh").forEach((b) => b.classList.remove("on"));
 }
 
 async function napThuVien() {
@@ -2712,7 +2838,7 @@ function veFileDinhKem() {
   fileDinhKem = dsFileDinhKem[0] || (videoDinhKem ? videoDinhKem.frames[0] : null);
   const chip = $("filechip");
   $("file-input").value = "";
-  if (pdfDinhKem) {
+  if (pdfDinhKem && !papersMode) {
     $("filechip-ds").innerHTML = '<div class="fc-o fc-pdf" aria-hidden="true">PDF</div>';
     $("filechip-name").textContent = pdfDinhKem.name;
     chip.classList.add("show");
@@ -2726,7 +2852,7 @@ function veFileDinhKem() {
     capNhatNutGui(); veChipAnh(); capNhatChipAnh();
     return;
   }
-  if (!dsFileDinhKem.length) {
+  if (!dsFileDinhKem.length && !pdfDinhKem) {
     chip.classList.remove("show");
     capNhatNutGui(); capNhatChipAnh(); veChipAnh();
     return;
@@ -2735,14 +2861,17 @@ function veFileDinhKem() {
   /* Moi lan ve lai chip lai tao URL moi cho anh xem truoc: thu hoi URL cu de khong ro bo nho. */
   urlChipCu.forEach((u) => URL.revokeObjectURL(u));
   urlChipCu = dsFileDinhKem.map((f) => URL.createObjectURL(f));
-  $("filechip-ds").innerHTML = dsFileDinhKem.map((f, i) =>
+  const pdfChip = pdfDinhKem
+    ? '<div class="fc-o fc-pdf">PDF<button type="button" data-bo-pdf aria-label="Bỏ PDF">×</button></div>' : "";
+  $("filechip-ds").innerHTML = pdfChip + dsFileDinhKem.map((f, i) =>
     '<div class="fc-o"><img src="' + urlChipCu[i] + '" alt="Ảnh đính kèm ' + (i + 1) + '">' +
     (n > 1 ? '<span class="fc-so">' + (i + 1) + "</span>" : "") +
     '<button type="button" data-bo-anh="' + i + '" title="Bỏ ảnh này" aria-label="Bỏ ảnh ' + (i + 1) + '">' +
     '<svg viewBox="0 0 24 24" width="10" height="10" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round"><path d="M18 6 6 18M6 6l12 12"/></svg></button></div>'
-  ).join("") + (n < SO_ANH_MOI_TIN
-    ? '<button type="button" class="fc-them" data-them-anh="1" title="Thêm ảnh để so sánh" aria-label="Thêm ảnh">+</button>' : "");
-  $("filechip-name").textContent = n === 1 ? dsFileDinhKem[0].name : n + " ảnh";
+  ).join("") + ((papersMode ? (n < 3 || !pdfDinhKem) : n < SO_ANH_MOI_TIN)
+    ? '<button type="button" class="fc-them" data-them-anh="1" title="Đính kèm thêm" aria-label="Đính kèm thêm">+</button>' : "");
+  $("filechip-name").textContent = pdfDinhKem ? pdfDinhKem.name :
+    n === 1 ? dsFileDinhKem[0].name : n + " ảnh";
   chip.classList.add("show");
   capNhatNutGui();
   veChipAnh();
@@ -2814,7 +2943,23 @@ const giayVN = (t) => String(Math.round(t * 10) / 10).replace(".", ",") + "s";
 /* Them anh (chon file, dan, keo tha): noi vao danh sach, khong thay the.
    Co video trong lua chon -> chuyen sang che do video (mot video mot tin nhan). */
 function themFile(ds) {
-  const tatCa = [...(ds || [])];
+  const tatCa = [...(ds || [])].filter(Boolean);
+  if (papersMode) {
+    if (tatCa.some(f => f.type.startsWith("video/") || /\.(mp4|mov|webm)$/i.test(f.name))) {
+      return toast("Chế độ tìm bài báo chưa nhận video.");
+    }
+    const docs = tatCa.filter(f => f.type === "application/pdf" || /\.pdf$/i.test(f.name));
+    const images = tatCa.filter(f => !docs.includes(f) && /\.(jpe?g|png|webp|bmp)$/i.test(f.name));
+    if (images.length + docs.length !== tatCa.length) return toast("Hãy chọn ảnh PNG, JPEG, WebP, BMP hoặc PDF.");
+    if (docs.length + Number(!!pdfDinhKem) > 1) return toast("Mỗi lần gửi một file PDF nhé.");
+    if (docs[0]?.size > 15 * 1024 * 1024) return toast("PDF tối đa 15 MB.");
+    if (dsFileDinhKem.length + images.length > 3) return toast("Mỗi lần gửi tối đa 3 hình.");
+    if (images.some(f => f.size > 8 * 1024 * 1024)) return toast("Mỗi ảnh tối đa 8 MB.");
+    dsFileDinhKem.push(...images);
+    if (docs.length) pdfDinhKem = docs[0];
+    veFileDinhKem();
+    return;
+  }
   const pdf = tatCa.find((f) => f && (f.type === "application/pdf" || /\.pdf$/i.test(f.name || "")));
   if (pdf) {
     if (tatCa.length > 1) toast("Mỗi tin nhắn đọc một file PDF; các file khác được bỏ qua.");
@@ -2852,7 +2997,8 @@ function capNhatNutGui() {
   nut.classList.toggle("dung", !!state.sending);
   nut.title = nhan;
   nut.setAttribute("aria-label", nhan);
-  nut.disabled = state.sending ? false : !$("question").value.trim();
+  nut.disabled = !state.sending && !$("question").value.trim() &&
+    !(papersMode && (pdfDinhKem || dsFileDinhKem.length));
 }
 
 function tuGianTextarea() {
@@ -2922,6 +3068,8 @@ function ganSuKien() {
         $("file-input").click();
       } else {
         $("question").focus();
+        const end = $("question").value.length;
+        $("question").setSelectionRange(end, end);
       }
     };
   });
@@ -2931,7 +3079,7 @@ function ganSuKien() {
     const nut = e.target.closest("[data-copy]");
     if (!nut) return;
     const khoi = nut.closest(".answer").querySelector(".md");
-    navigator.clipboard.writeText(khoi.innerText).then(
+    navigator.clipboard.writeText(khoi.fullText || khoi.innerText).then(
       () => toast("Đã sao chép câu trả lời."),
       () => toast("Trình duyệt không cho phép sao chép.")
     );
@@ -3041,7 +3189,8 @@ function ganSuKien() {
     const nutDoc = e.target.closest("[data-speak]");
     if (!nutTT && !nutDoc) return;
     const khoi = e.target.closest(".answer");
-    const goc = khoi.querySelector(".md").innerText;
+    const md = khoi.querySelector(".md");
+    const goc = md.fullText || md.innerText;
     if (nutDoc) { docTo(goc, nutDoc); return; }
     const hop = khoi.querySelector(".tom-tat");
     const nhan = '<span class="lbl">' + escapeHtml(nutTT.textContent) + "</span>";
@@ -3109,6 +3258,7 @@ function ganSuKien() {
   $("filechip-remove").onclick = () => datFile(null);
   $("filechip-ds").addEventListener("click", (e) => {
     const bo = e.target.closest("[data-bo-anh]");
+    if (e.target.closest("[data-bo-pdf]")) { pdfDinhKem = null; veFileDinhKem(); return; }
     if (bo) { dsFileDinhKem.splice(Number(bo.dataset.boAnh), 1); veFileDinhKem(); return; }
     if (e.target.closest("[data-them-anh]")) $("file-input").click();
   });
@@ -3125,7 +3275,11 @@ function ganSuKien() {
       if (state.boDung) state.boDung.abort();
       return;
     }
-    const q = ta.value.trim();
+    let q = ta.value.trim();
+    if (!q && papersMode && (pdfDinhKem || dsFileDinhKem.length)) {
+      const target = pdfDinhKem ? (dsFileDinhKem.length ? "hình và file PDF này" : "file PDF này") : "hình này";
+      q = "Tìm các bài báo liên quan đến " + target + ".";
+    }
     if (!q) return;
     const f = dsFileDinhKem.slice();
     const vd = videoDinhKem;
@@ -3415,8 +3569,8 @@ async function luuMove() {
   hienManChao(true);
   veChanTrang();
   napDanhSach();
-  ganNutCheDo();
-  napLuaChonAgent();
+  await ganNutCheDo();
+  if (!papersMode) napLuaChonAgent();
 })();
 
 /* Streaming (muc 8.6): POST roi doc SSE "data: {...}". Tra response cua /api/ask khi gap su
@@ -3550,7 +3704,18 @@ async function ganNutCheDo() {
   let daLuu = "";
   try { daLuu = localStorage.getItem("vaai_che_do") || ""; } catch (e) {}
   sel.value = MODE_LABEL[daLuu] ? daLuu : ((cfg && cfg.research_mode) || "standard");
-  if (!cfg || cfg.research_arch !== "topics") {
+  papersMode = !cfg || cfg.app_scope === "papers";
+  document.body.classList.toggle("scope-papers", papersMode);
+  if (papersMode) {
+    document.title = "Tìm bài báo khoa học · Visual Agentic AI";
+  } else {
+    $("file-input").accept += ",video/mp4,video/webm,video/quicktime";
+    $("question").placeholder = "Nhắn cho Supervisor...";
+    $("btn-attach").title = "Đính kèm ảnh, video hoặc PDF";
+  }
+  veChipAnh();
+  tuGianTextarea();
+  if (!papersMode && cfg.research_arch !== "topics") {
     sel.disabled = true;
     sel.title = "Chỉ dùng được khi server chạy RESEARCH_ARCH=topics";
   }

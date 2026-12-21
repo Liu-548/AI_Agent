@@ -78,6 +78,10 @@ def build_supervisor(
     output_mode: str = "full_history",
 ):
     """Trả về CompiledStateGraph của Supervisor chạy theo mô hình Tool-calling (ReAct)."""
+    from app.core import config as app_config
+
+    papers = app_config.settings.app_scope_hop_le() == "papers"
+
     if model is None:
         from app.core.llm import get_llm
         model = get_llm("supervisor")
@@ -87,13 +91,23 @@ def build_supervisor(
         if agents is not None:
             tools = [_wrap_agent_to_tool(a) for a in agents]
         else:
-            tools = SUPERVISOR_TOOLS
+            if papers:
+                from app.agents.supervisor.paper_tools import PAPER_TOOLS
+
+                tools = PAPER_TOOLS
+            else:
+                tools = SUPERVISOR_TOOLS
     else:
         # Đảm bảo tất cả phần tử trong tools đều là Tool chuẩn
         tools = [_wrap_agent_to_tool(t) for t in tools]
 
     if prompt is None:
-        prompt = SUPERVISOR_PROMPT_TEMPLATE.format(agent_catalog=agent_catalog())
+        if papers:
+            from app.agents.supervisor.prompts import PAPERS_SUPERVISOR_PROMPT
+
+            prompt = PAPERS_SUPERVISOR_PROMPT
+        else:
+            prompt = SUPERVISOR_PROMPT_TEMPLATE.format(agent_catalog=agent_catalog())
 
     return _InvocationBudgetGraph(
         create_react_agent(

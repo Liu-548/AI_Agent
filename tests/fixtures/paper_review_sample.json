@@ -1,0 +1,62 @@
+{
+  "status": "ok",
+  "message": "",
+  "mode": "standard",
+  "keywords": [
+    "rotary position embedding",
+    "transformer",
+    "positional encoding"
+  ],
+  "year_from": 2021,
+  "year_to": 2023,
+  "papers": [
+    {
+      "number": 1,
+      "title": "RoFormer: Enhanced Transformer with Rotary Position Embedding",
+      "year": 2021,
+      "venue": "arXiv",
+      "authors": [
+        "Jianlin Su",
+        "Yu Lu",
+        "Shengfeng Pan"
+      ],
+      "citations": null,
+      "url": "https://arxiv.org/abs/2104.09864",
+      "label": "http://arxiv.org/abs/2104.09864",
+      "relevance": 3,
+      "relevance_reason": "Directly studies rotary position embedding in transformer models.",
+      "has_abstract": true,
+      "goal": "Introduces rotary position embedding as a positional encoding approach for transformer models.",
+      "method": "Applies rotary position encoding to transformer representations.",
+      "result": "Introduces rotary position embedding for encoding token positions.",
+      "relation": "Directly matches the requested topic."
+    },
+    {
+      "number": 2,
+      "title": "RoFormer: Enhanced Transformer with Rotary Position Embedding",
+      "year": 2023,
+      "venue": "Neurocomputing",
+      "authors": [
+        "Jianlin Su",
+        "Yu Lu",
+        "Shengfeng Pan"
+      ],
+      "citations": null,
+      "url": "https://doi.org/10.1016/j.neucom.2023.127063",
+      "label": "doi: 10.1016/j.neucom.2023.127063",
+      "relevance": 3,
+      "relevance_reason": "Reports the journal publication and evaluation of the RoFormer approach.",
+      "has_abstract": true,
+      "goal": "Presents rotary position embedding and evaluates its application to transformer architectures.",
+      "method": "Evaluates the approach in transformer architectures.",
+      "result": "Reports the journal publication and evaluation of the RoFormer approach.",
+      "relation": "Provides a journal version related to the original preprint."
+    }
+  ],
+  "report_md": "# Review: rotary position embedding\n\nThe sampled literature describes rotary position encoding and its use in transformer models.\n\n[1] RoFormer (2021): Introduces rotary position embedding for encoding token positions.\n\n[2] RoFormer (2023): Reports the journal publication and evaluation of the RoFormer approach.",
+  "markdown": "# Review: rotary position embedding\n\nThe sampled literature describes rotary position encoding and its use in transformer models.\n\n[1] RoFormer (2021): Introduces rotary position embedding for encoding token positions.\n\n[2] RoFormer (2023): Reports the journal publication and evaluation of the RoFormer approach.",
+  "filename": "paper-review-sample.md",
+  "sources_failed": {},
+  "removed_sentences": 0,
+  "notes": []
+}

@@ -204,6 +204,7 @@ def test_cau_hinh_ngan_sach_doc_env_va_ghi_de_duoc(monkeypatch):
 
     monkeypatch.setenv("SUPERVISOR_MAX_CALLS_PER_AGENT", "2")
     monkeypatch.setenv("SUPERVISOR_MAX_TOTAL_CALLS", "4")
+    monkeypatch.setenv("APP_SCOPE", "all")
 
     settings = Settings()
     monkeypatch.setattr(config_module, "settings", settings)
@@ -213,6 +214,20 @@ def test_cau_hinh_ngan_sach_doc_env_va_ghi_de_duoc(monkeypatch):
     assert settings.supervisor_max_total_calls == 4
     assert budget.max_calls_per_agent == 2
     assert budget.max_total_calls == 4
+
+
+def test_cau_hinh_ngan_sach_papers_gioi_han_moi_agent_va_tong(monkeypatch):
+    import app.core.config as config_module
+
+    monkeypatch.setenv("SUPERVISOR_MAX_CALLS_PER_AGENT", "4")
+    monkeypatch.setenv("SUPERVISOR_MAX_TOTAL_CALLS", "8")
+    monkeypatch.setenv("APP_SCOPE", "papers")
+
+    monkeypatch.setattr(config_module, "settings", Settings())
+    budget = CallBudget.from_settings()
+
+    assert budget.max_calls_per_agent == 2
+    assert budget.max_total_calls == 3
 
 
 def test_cau_hinh_ngan_sach_mac_dinh(monkeypatch):

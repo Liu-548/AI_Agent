@@ -25,9 +25,15 @@ class CallBudget:
         """Tạo ngân sách theo cấu hình ứng dụng."""
         from app.core.config import settings
 
+        max_calls_per_agent = settings.supervisor_max_calls_per_agent
+        max_total_calls = settings.supervisor_max_total_calls
+        if settings.app_scope_hop_le() == "papers":
+            max_calls_per_agent = min(max_calls_per_agent, 2)
+            max_total_calls = min(max_total_calls, 3)
+
         return cls(
-            max_calls_per_agent=settings.supervisor_max_calls_per_agent,
-            max_total_calls=settings.supervisor_max_total_calls,
+            max_calls_per_agent=max_calls_per_agent,
+            max_total_calls=max_total_calls,
         )
 
     def reserve(self, agent_name: str) -> tuple[bool, str, int, int]:

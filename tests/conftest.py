@@ -40,6 +40,7 @@ APP_ENV_VARS = (
     "MODEL_RESEARCH_TOPIC",
     "RESEARCH_ARCH",
     "RESEARCH_MODE",
+    "APP_SCOPE",
     "OPENALEX_API_KEY",
     "OPENALEX_MAILTO",
     "SEMANTIC_SCHOLAR_API_KEY",
@@ -88,3 +89,4 @@ _xoa_bien_moi_truong_cua_du_an()
 # trả về -> tắt lớp model dự phòng. Test của lớp dự phòng tự bật lại bằng monkeypatch.
 os.environ["MODEL_FALLBACK"] = "off"
 os.environ["VIDEO_VERIFY"] = "off"  # test video tự bật lại khi cần
+os.environ["APP_SCOPE"] = "all"

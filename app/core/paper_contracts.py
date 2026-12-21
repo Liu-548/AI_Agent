@@ -3,10 +3,26 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from enum import Enum
 from typing import Dict, List, Optional, Tuple
 
-# Loại hình mà Vision được phép trả về.
 FIGURE_KINDS = ("chart", "table", "diagram", "paper_figure", "paper_page", "not_scientific")
+
+
+class ReviewStatus(str, Enum):
+    OK = "ok"
+    NO_DATA = "no_data"
+    NEED_INPUT = "need_input"
+    ERROR = "error"
+
+
+class FigureKind(str, Enum):
+    CHART = "chart"
+    TABLE = "table"
+    DIAGRAM = "diagram"
+    PAPER_FIGURE = "paper_figure"
+    PAPER_PAGE = "paper_page"
+    NOT_SCIENTIFIC = "not_scientific"
 
 
 @dataclass(frozen=True)
@@ -32,11 +48,18 @@ class FigureFindings:
     extra_tables: Tuple[str, ...] = ()
     legend: Tuple[str, ...] = ()
     comparisons: Tuple[str, ...] = ()
+    description: str = ""
+    search_clues: List[str] = field(default_factory=list)
     image_path: str = field(default="", repr=False, compare=False)  # nội bộ, không đưa vào báo cáo
     reference_line: str = ""
     id_hint: str = ""  # mã do mô hình đề xuất, không phải bằng chứng
     checks: Tuple[str, ...] = ()
     axis_details: Tuple[str, ...] = ()
+
+
+    @property
+    def is_scientific(self) -> bool:
+        return self.kind != FigureKind.NOT_SCIENTIFIC
 
 
 @dataclass
@@ -80,3 +103,30 @@ class PaperReview:
     notes: List[str] = field(default_factory=list)                 # cảnh báo cần hiện
     origin: dict = field(default_factory=dict)
     visual_only: bool = False
+
+
+@dataclass
+class PaperItem:
+    """Legacy paper item retained for callers using the original contract."""
+
+    title: str
+    year: Optional[int] = None
+    authors: List[str] = field(default_factory=list)
+    venue: Optional[str] = None
+    doi: Optional[str] = None
+    url: Optional[str] = None
+    abstract: Optional[str] = None
+    result: Optional[str] = None
+
+
+@dataclass
+class PaperReviewResult:
+    """Legacy review result retained for callers using the original contract."""
+
+    query: str
+    mode: str
+    status: ReviewStatus
+    summary: str
+    keywords: List[str] = field(default_factory=list)
+    papers: List[PaperItem] = field(default_factory=list)
+    message: Optional[str] = None

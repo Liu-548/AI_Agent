@@ -99,6 +99,7 @@ VAI_TRO_MODEL = ("supervisor", "research", "research_topic", "vision", "describe
 # Giá trị hợp lệ của RESEARCH_ARCH / RESEARCH_MODE.
 RESEARCH_ARCHS = ("single", "topics")
 RESEARCH_MODES = ("eco", "standard", "full")
+APP_SCOPES = ("papers", "all")
 
 GROQ_BASE_URL = "https://api.groq.com/openai/v1"
 OPENROUTER_BASE_URL = "https://openrouter.ai/api/v1"
@@ -128,13 +129,6 @@ _TEN_BIEN_KEY = {
 
 @dataclass(frozen=True)
 class Settings:
-    app_scope: str = field(default_factory=lambda: _env("APP_SCOPE", "papers").lower())
-
-    def app_scope_hop_le(self) -> str:
-        if self.app_scope not in ("all", "papers"):
-            raise ValueError("APP_SCOPE phải là papers hoặc all.")
-        return self.app_scope
-
     # --- Nhà cung cấp mặc định (dùng khi MODEL_* không ghi tiền tố) ---
     llm_provider: str = field(default_factory=lambda: _env("LLM_PROVIDER", PROVIDER_GROQ).lower())
 
@@ -226,6 +220,7 @@ class Settings:
     )
 
     # --- Research nhiều agent chủ đề ---
+    app_scope: str = field(default_factory=lambda: _env("APP_SCOPE", "papers").lower())
     # "single": một ReAct agent như cũ (mặc định). "topics": research lead điều
     # phối các agent chủ đề. Xem docs/research-topics/SPEC_RESEARCH_TOPICS.md.
     research_arch: str = field(default_factory=lambda: _env("RESEARCH_ARCH", "single").lower())
@@ -392,6 +387,14 @@ class Settings:
             )
         return self.research_mode
 
+    def app_scope_hop_le(self) -> str:
+        """APP_SCOPE đã kiểm tra. Giá trị lạ -> báo lỗi rõ thay vì chạy sai âm thầm."""
+        if self.app_scope not in APP_SCOPES:
+            raise RuntimeError(
+                f"APP_SCOPE={self.app_scope!r} không hợp lệ. Chọn một trong {list(APP_SCOPES)}."
+            )
+        return self.app_scope
+
     def api_key_for(self, provider: str) -> str:
         """Key của một nhà cung cấp. Raise kèm hướng dẫn nếu thiếu."""
         rieng = {
@@ -539,6 +542,7 @@ class Settings:
         trong_venv = sys.prefix != getattr(sys, "base_prefix", sys.prefix)
         dong.append(f"  venv   : {'có' if trong_venv else 'KHÔNG (đang dùng Python hệ thống)'}")
         dong.append(f"  research: arch={self.research_arch} mode={self.research_mode}")
+        dong.append(f"  app_scope: {self.app_scope}")
         dong.append(f"  video_verify: {'on' if self.video_verify else 'off'} (model nhin anh kiem tra lai so dem video)")
         dong.append(f"  db     : {self.mo_ta_database()}")
         dong.append(f"  login  : {self.mo_ta_dang_nhap()}")

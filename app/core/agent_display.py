@@ -34,7 +34,8 @@ def agent_model_details(
 
     details = []
     for agent_name in selected:
-        agent_label, role = _AGENT_DETAILS[agent_name]
+        # Agent ngoài bảng (vd agent mới thêm vào registry) vẫn hiển thị được, không KeyError.
+        agent_label, role = _AGENT_DETAILS.get(agent_name, (agent_name, "supervisor"))
         details.append(_details_for_role(agent_label, role, config))
     return details
 
@@ -42,5 +43,8 @@ def agent_model_details(
 def _details_for_role(
     agent_label: str, role: str, config: Settings
 ) -> tuple[str, str, str]:
-    provider, model = config.split_model(getattr(config, f"model_{role}"))
+    # Model ĐỨNG ĐẦU danh sách của vai trò (ghim hoặc điểm cao nhất); hết token thì pool tự chuyển.
+    from app.core.llm import model_dang_chon
+
+    provider, model = config.split_model(model_dang_chon(role) or getattr(config, f"model_{role}"))
     return agent_label, provider, model

@@ -135,14 +135,7 @@ def _in_danh_sach_model(chon: str) -> int:
     from app.core.llm import list_models
 
     if chon == "all":
-        dang_dung = {
-            settings.split_model(spec)[0]
-            for spec in (
-                settings.model_supervisor, settings.model_research, settings.model_vision,
-                settings.model_describe, settings.model_utility,
-            )
-        }
-        providers = sorted(dang_dung)
+        providers = [p for p in PROVIDERS if settings.co_key(p)]
     elif chon in PROVIDERS:
         providers = [chon]
     else:

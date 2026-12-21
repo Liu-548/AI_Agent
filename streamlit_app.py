@@ -62,11 +62,13 @@ if submit:
         st.stop()
 
     full_question = question.strip()
+    tmp_path = None
     if uploaded is not None:
         suffix = Path(uploaded.name).suffix or ".jpg"
         tmp = tempfile.NamedTemporaryFile(delete=False, suffix=suffix)
         tmp.write(uploaded.getbuffer())
         tmp.close()
+        tmp_path = tmp.name
         full_question += f"\nImage: {tmp.name}"
 
     graph = _get_graph(agent_key)
@@ -92,6 +94,10 @@ if submit:
                 st.markdown("**Phần đã chạy được trước khi dừng:**")
                 st.write(final_text(last_chunk) or "(chưa có nội dung)")
             st.stop()
+        finally:
+            # Ảnh tải lên được ghi ra tệp tạm để agent đọc; chạy xong (kể cả khi lỗi) thì xoá.
+            if tmp_path:
+                Path(tmp_path).unlink(missing_ok=True)
 
     cau_tra_loi = final_text(last_chunk)
     with st.chat_message("assistant"):

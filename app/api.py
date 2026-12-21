@@ -33,11 +33,11 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Dict, List, Optional
 
-from fastapi import FastAPI, File, Form, Header, HTTPException, UploadFile
+from fastapi import FastAPI, File, Form, Header, HTTPException, Request, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, StreamingResponse
 
-from app import auth, image_memory, store
+from app import auth, image_memory, store, streaming
 from app.core.config import RESEARCH_MODES, settings
 from app.agents.vision_agent.image_utils import chuan_hoa_huong_anh, mo_anh_dung_huong
 from app.agents.vision_agent.labels import dung_cau_hoi, loc_theo_lop, lop_tu_cau_hoi, nhan_viet
@@ -66,11 +66,11 @@ async def lifespan(app: FastAPI):
 app = FastAPI(title="Visual Agentic AI - API", version="0.2.0", lifespan=lifespan)
 
 # Web UI duoc chinh FastAPI phuc vu (xem endpoint "/" o cuoi file) nen thuc te
-# la cung origin, khong can CORS. Van giu "*" de ai muon mo file HTML truc tiep
-# tu o dia hay host frontend rieng van goi duoc.
+# la cung origin, khong can CORS. CORS_ORIGINS mac dinh "*" cho may dev (mo file
+# HTML truc tiep van goi duoc); khi trien khai dat dung ten mien (render.yaml).
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
+    allow_origins=[o.strip() for o in settings.cors_origins.split(",") if o.strip()] or ["*"],
     allow_methods=["*"],
     allow_headers=["*"],
 )
@@ -92,6 +92,10 @@ THUMBNAIL_MAX_PX = 360
 _vision_graph = None
 _research_graph = None
 _supervisor_graph = None
+
+
+# Chon agent truc tiep tren UI (port tu nhanh 14/10): moi agent -> vai tro model trong
+# config, de UI hien dung "model nao dang chay" ma khong lo API key.
 _AGENT_MODEL_ROLES = {
     "supervisor": "supervisor",
     "research_agent": "research",
@@ -100,8 +104,11 @@ _AGENT_MODEL_ROLES = {
 
 
 def _model_spec_for_agent(agent: str) -> str:
-    role = _AGENT_MODEL_ROLES[agent]
-    return getattr(settings, f"model_{role}")
+    # Model đứng đầu danh sách của vai trò (xem app/core/model_pool.py).
+    from app.core.llm import model_dang_chon
+
+    return model_dang_chon(_AGENT_MODEL_ROLES[agent])
+
 
 def _get_vision_graph():
     global _vision_graph
@@ -217,8 +224,58 @@ def _final_answer(result: dict) -> str:
 
 
 def chuan_trich_dan(text: str) -> str:
-    """gpt-oss hay viet trich dan kieu 【1】 thay vi [1] -> UI khong noi duoc toi NGUON."""
-    return re.sub(r"【(\d{1,3})】", r"[\1]", text or "")
+    """gpt-oss hay viet trich dan kieu 【1】 thay vi [1] -> UI khong noi duoc toi NGUON.
+    No con hay viet ma tin "gn‑e770246a" bang gach noi KHONG phai ASCII (U+2011, gap khi test
+    cau hoi that 28/11/2026) -> link_map khong khop, UI khong mo duoc bai bao."""
+    text = re.sub(r"【(\d{1,3})】", r"[\1]", text or "")
+    return re.sub(r"\bgn[\u2010-\u2015\u2212]([0-9a-f]{8})\b", r"gn-\1", text)
+
+
+CANH_BAO_NGUON_RUT = (
+    "**Lưu ý:** {n} nguồn được trích ở trên đã bị rút bài (retracted/withdrawn) theo OpenAlex/arXiv, "
+    "không nên dùng làm căn cứ."
+)
+_SO_TRICH_RE = re.compile(r"\[(\d{1,3})\]")
+_DONG_NGUON_RE = re.compile(r"^\W*(NGUỒN|NGUON|Nguồn|SOURCES?)\b.*$", re.MULTILINE)
+
+
+def bu_danh_sach_nguon(answer: str, result: dict) -> str:
+    """Supervisor viết lại câu trả lời có [1] [2] nhưng làm RƠI mục NGUỒN -> người đọc không mở
+    được nguồn nào. Gặp thật khi test câu hỏi thực 28/11/2026 ("Nhân viên Anthropic đã nhận xét
+    gì về AI gần đây?", chế độ standard). Khi đó chép lại mục NGUỒN từ câu trả lời của
+    research_agent_tool gần nhất (code chép, không nhờ model chép lại)."""
+    if not answer or not _SO_TRICH_RE.search(answer) or _DONG_NGUON_RE.search(answer):
+        return answer
+    for ten, noi_dung, _artifact in reversed(_tool_messages(result)):
+        if ten != "research_agent_tool":
+            continue
+        m = None
+        for m in _DONG_NGUON_RE.finditer(noi_dung or ""):
+            pass
+        if m is None:
+            continue
+        muc = noi_dung[m.start():].strip()
+        so_trong_muc = set(_SO_TRICH_RE.findall(muc))
+        if so_trong_muc & set(_SO_TRICH_RE.findall(answer)):
+            return chuan_trich_dan(answer.rstrip() + "\n\n" + muc)
+    return answer
+
+
+def kiem_tra_nguon_rut(answer: str, tool_outputs: Dict[str, str], result: Optional[dict] = None) -> List[str]:
+    """Nguồn đã bị rút (Retracted/Withdrawn) mà câu trả lời vẫn trích. Trước đây kiểm tra này chỉ
+    chạy ở CLI và Streamlit; web thêm một dòng cảnh báo vào câu trả lời để người dùng thấy."""
+    from app.core.authenticity import kiem_tra_xac_thuc
+
+    if not answer:
+        return []
+    texts = list(tool_outputs.values())
+    for _ten, _nd, artifact in _tool_messages(result or {}):   # bằng chứng của agent chủ đề
+        if isinstance(artifact, dict) and artifact.get("evidence"):
+            texts.append(artifact["evidence"])
+    try:
+        return kiem_tra_xac_thuc(answer, texts)
+    except Exception:  # noqa: BLE001 - kiểm tra phụ, không được làm hỏng câu trả lời
+        return []
 
 
 def _collect_tool_outputs(result: dict) -> Dict[str, str]:
@@ -1208,8 +1265,8 @@ def ask_supervisor(
     conversation_id: str = Form("", description="De trong = mo hoi thoai moi"),
     project_id: str = Form("", description="Chi dung khi mo hoi thoai moi: tao luon trong project nay"),
     research_mode: str = Form("", description="eco | standard | full - de trong = theo RESEARCH_MODE cua server. Chi co tac dung khi RESEARCH_ARCH=topics"),
-    agent: str = Form("supervisor", description="supervisor, research_agent, hoac vision_agent"),
-    model: str = Form("", description="Model spec dang duoc cau hinh cho agent da chon"),
+    agent: str = Form("supervisor", description="supervisor (mac dinh, tu dinh tuyen) | research_agent | vision_agent"),
+    model: str = Form("", description="Model UI dang hien cho agent da chon; lech voi cau hinh server -> 422"),
     file: UploadFile = File(
         None, description="Anh (tuy chon) - chi can khi cau hoi lien quan toi hinh anh"
     ),
@@ -1242,6 +1299,16 @@ def ask_supervisor(
     che_do = research_mode.strip().lower()
     if che_do and che_do not in RESEARCH_MODES:
         raise HTTPException(status_code=400, detail=f"research_mode phai la mot trong {list(RESEARCH_MODES)}")
+    agent = (agent or "supervisor").strip()
+    if agent not in _AGENT_MODEL_ROLES:
+        raise HTTPException(
+            status_code=422,
+            detail="Agent không hợp lệ. Chọn supervisor, research_agent hoặc vision_agent.",
+        )
+    selected_model = _model_spec_for_agent(agent)
+    if model and model != selected_model:
+        # UI con giu model cu (server vua doi .env): bao ro thay vi am tham chay model khac.
+        raise HTTPException(status_code=422, detail="Model không khớp với cấu hình hiện tại của agent đã chọn.")
     luu_lich_su = bool(uid)
     hoi_thoai: Optional[dict] = None
     tai_len = [f for f in [file, *(files or [])] if f is not None and f.filename]
@@ -1267,17 +1334,6 @@ def ask_supervisor(
             thoi_diem_video = [float(i) for i in range(len(khung_video))]
 
     try:
-        if agent not in _AGENT_MODEL_ROLES:
-            raise HTTPException(
-                status_code=422,
-                detail="Agent không hợp lệ. Chọn supervisor, research_agent hoặc vision_agent.",
-            )
-        selected_model = _model_spec_for_agent(agent)
-        if model and model != selected_model:
-            raise HTTPException(
-                status_code=422,
-                detail="Model không khớp với cấu hình hiện tại của agent đã chọn.",
-            )
         for f in tai_len:
             saved_paths.append(_save_upload(f))
         # Anh "chinh" cua luot: dung cho khung YOLO ve len anh (chi khi gui MOT anh).
@@ -1414,18 +1470,18 @@ def ask_supervisor(
                         "[END VIDEO CONTENT]"
                     )
 
-        if agent == "vision_agent" and saved_path is not None:
-            message = f"{question}\nImage: {saved_path}"
-
+        if agent == "vision_agent" and saved_paths:
+            # Vision Agent nhan duong dan anh THAT; bi danh IMG<n> chi tool cua supervisor giai duoc.
+            message = f"{question}\nImage: " + ", ".join(str(p) for p in saved_paths)
         if agent == "research_agent":
             graph = _get_research_graph()
         elif agent == "vision_agent":
             graph = _get_vision_graph()
         else:
             graph = _get_supervisor_graph()
-        result = graph.invoke(
-            {"messages": lich_su + [{"role": "user", "content": message}]},
-            config=run_config,
+        # chay_graph = graph.invoke, tru khi dang chay qua /api/ask_stream (stream token).
+        result = streaming.chay_graph(
+            graph, {"messages": lich_su + [{"role": "user", "content": message}]}, run_config
         )
         answer = _final_answer(result)
         if not answer.strip():
@@ -1433,9 +1489,8 @@ def ask_supervisor(
         if not answer.strip() and lich_su and not _tool_messages(result):
             # Supervisor tra RONG ma chua goi tool nao (chua ton luot Gemini): gan nhu
             # luon la do lich su qua dai. Thu lai MOT lan chi voi luot gan nhat.
-            result = graph.invoke(
-                {"messages": lich_su[-2:] + [{"role": "user", "content": message}]},
-                config=run_config,
+            result = streaming.chay_graph(
+                graph, {"messages": lich_su[-2:] + [{"role": "user", "content": message}]}, run_config
             )
             answer = _final_answer(result)
         tool_outputs = _collect_tool_outputs(result)
@@ -1446,17 +1501,23 @@ def ask_supervisor(
             agents_used, agent_answers = _extract_agent_trace(result)
         else:
             agents_used, agent_answers = [agent], {}
+        answer = bu_danh_sach_nguon(answer, result)
+        nguon_rut = kiem_tra_nguon_rut(answer, tool_outputs, result)
+        if nguon_rut:
+            answer = answer.rstrip() + "\n\n" + CANH_BAO_NGUON_RUT.format(n=len(nguon_rut))
         if not answer.strip():
             # Van rong: khong bao gio de UI hien "(khong co noi dung tra ve)". Agent con
             # da tra loi thi UI van hien phan cua tung agent ben duoi cau bao nay.
             answer = TRA_LOI_RONG
 
         response: dict = {
-         "answer": answer,
-         "agents_used": agents_used,
-         "selected_agent": agent,
-         "selected_model": selected_model,
-     }
+            "answer": answer,
+            "agents_used": agents_used,
+            "selected_agent": agent,
+            "selected_model": selected_model,
+        }
+        if nguon_rut:
+            response["canh_bao_nguon"] = nguon_rut
         if "research_agent" in agents_used and settings.research_arch == "topics":
             # Che do THUC SU da dung cho luot nay (de UI hien, va de kiem chung nut chon).
             response["research_mode"] = che_do or settings.research_mode
@@ -1536,6 +1597,75 @@ def ask_supervisor(
         raise HTTPException(status_code=502, detail=_loi_ro_rang(exc)) from exc
 
 
+@app.post("/api/ask_stream")
+async def ask_supervisor_stream(request: Request, authorization: Optional[str] = Header(None)):
+    """Giong HET /api/ask (cung truong form, cung luu lich su) nhung tra ve SSE: chu cua
+    supervisor hien dan trong luc chay, cuoi cung la su kien "done" chua response cua /api/ask.
+    Xem app/streaming.py. Truong form doc theo chu ky cua ask_supervisor nen them tham so
+    moi vao /api/ask thi endpoint nay tu theo."""
+    import inspect
+    import typing
+
+    from fastapi import params as fa_params
+
+    form = await request.form()
+    goi_y = typing.get_type_hints(ask_supervisor)
+
+    async def _sao(f):
+        # Chep file vao bo nho: FastAPI co the dong file upload goc truoc khi luong phu doc.
+        return UploadFile(file=io.BytesIO(await f.read()), filename=f.filename, headers=f.headers)
+
+    kw: dict = {}
+    try:
+        for ten, ts in inspect.signature(ask_supervisor).parameters.items():
+            mac_dinh = ts.default
+            if isinstance(mac_dinh, fa_params.Header):
+                kw[ten] = authorization
+            elif isinstance(mac_dinh, fa_params.File):
+                if typing.get_origin(goi_y.get(ten)) is list:
+                    ds = [await _sao(x) for x in form.getlist(ten) if hasattr(x, "filename")]
+                    kw[ten] = ds or None
+                else:
+                    x = form.get(ten)
+                    kw[ten] = await _sao(x) if hasattr(x, "filename") else None
+            else:
+                v = form.get(ten)
+                if not isinstance(v, str):
+                    if mac_dinh.is_required():
+                        raise HTTPException(status_code=422, detail=f"Thiếu trường {ten}.")
+                    kw[ten] = mac_dinh.default
+                elif isinstance(mac_dinh.default, float):
+                    try:
+                        kw[ten] = float(v or 0)
+                    except ValueError as exc:
+                        raise HTTPException(status_code=422, detail=f"Trường {ten} phải là số.") from exc
+                else:
+                    kw[ten] = v
+    finally:
+        await form.close()  # da chep het file vao bo nho (hoac loi): dong file tam goc
+    return StreamingResponse(
+        streaming.chay_va_day(lambda: ask_supervisor(**kw)),
+        media_type="text/event-stream",
+        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+    )
+
+
+@app.get("/api/models")
+def models_pool():
+    """Model pool: thu tu model se thu cho tung vai tro + model dang bi tam cat (het token/qua tai)."""
+    from app.core.config import VAI_TRO_MODEL
+    from app.core.llm import danh_sach_model
+    from app.core.model_pool import trang_thai_nghi
+
+    vai_tro = {}
+    for ten in VAI_TRO_MODEL:
+        try:
+            vai_tro[ten] = danh_sach_model(ten)
+        except Exception as exc:  # noqa: BLE001 - chi de hien thi
+            vai_tro[ten] = {"error": str(exc)[:200]}
+    return {"tu_chuyen": settings.model_fallback, "vai_tro": vai_tro, "dang_nghi": trang_thai_nghi()}
+
+
 # --------------------------------------------------------------------------- #
 # Endpoint - tom tat / viet lai de doc (muc 2 KE_HOACH_NANG_CAP)
 # --------------------------------------------------------------------------- #
@@ -1576,6 +1706,216 @@ def summarize(
             [("system", _CHE_DO_TOM_TAT[mode] + _LUAT_TOM_TAT), ("user", noi_dung)]
         )
         return {"mode": mode, "summary": message_text(ket_qua.content).strip()}
+    except Exception as exc:  # noqa: BLE001
+        raise HTTPException(status_code=502, detail=_loi_ro_rang(exc)) from exc
+
+
+# --------------------------------------------------------------------------- #
+# Luu mot luot "tien ich" (doc tai lieu, so sanh, review) vao lich su - giong deep research
+# --------------------------------------------------------------------------- #
+def _luu_luot_tien_ich(
+    uid: str,
+    conversation_id: str,
+    project_id: str,
+    question: str,
+    extras_user: dict,
+    response: dict,
+    request_id: str,
+) -> dict:
+    """Co danh tinh -> luu cau hoi + cau tra loi (tao hoi thoai neu chua co). Khach -> khong
+    luu. Nguoi dung da bam Dung -> tra {"cancelled": True}, khong luu gi."""
+    ma_luot = (request_id or "").strip()[:80]
+    if ma_luot and ma_luot in _LUOT_DA_HUY:
+        _LUOT_DA_HUY.pop(ma_luot, None)
+        return {"cancelled": True, "answer": ""}
+    if not uid:
+        return response
+    if conversation_id:
+        hoi_thoai = _bat_buoc_co_hoi_thoai(conversation_id, uid)
+    else:
+        hoi_thoai = store.tao_hoi_thoai(uid, store.dat_tieu_de(question))
+        if project_id and store.lay_project(project_id, uid) is not None:
+            store.gan_project(hoi_thoai["id"], project_id)
+    cid = hoi_thoai["id"]
+    store.them_tin_nhan(cid, "user", question, extras_user)
+    store.them_tin_nhan(cid, "assistant", response["answer"], {k: v for k, v in response.items() if k != "answer"})
+    response["conversation_id"] = cid
+    response["title"] = hoi_thoai["title"]
+    return response
+
+
+# --------------------------------------------------------------------------- #
+# Endpoint - doc URL / PDF (muc 8.1 KE_HOACH_NANG_CAP)
+# --------------------------------------------------------------------------- #
+@app.post("/api/read")
+def read_document(
+    question: str = Form("", description="Yeu cau kem theo (co the chua luon link). Trong = chi tom tat"),
+    url: str = Form("", description="Link bai bao / trang web / file PDF. Trong thi lay link dau tien trong question"),
+    file: UploadFile = File(None, description="File PDF (thay cho url)"),
+    user_id: str = Form(""),
+    conversation_id: str = Form(""),
+    project_id: str = Form(""),
+    request_id: str = Form(""),
+    authorization: Optional[str] = Header(None),
+):
+    """Doc MOT tai lieu roi tra loi / tom tat tu dung van ban cua no (1 luot model utility).
+    Cau hoi co 2-3 link -> doc tung bai roi SO SANH (muc 8.3), van 1 luot model.
+    Dong NGUON do code ghi, khong de model chep link."""
+    from app import tien_ich_ai
+
+    uid = _danh_tinh_tuy_chon(authorization, user_id)
+    if uid and conversation_id:
+        _bat_buoc_co_hoi_thoai(conversation_id, uid)  # kiem quyen TRUOC khi tai tai lieu
+    co_file = file is not None and bool(file.filename)
+    cac_link = [] if co_file else ([url.strip()] if (url or "").strip() else tien_ich_ai.tim_cac_url(question))
+    if len(cac_link) > 1:
+        return _so_sanh_tai_lieu(
+            uid, conversation_id, project_id, question, cac_link, request_id
+        )
+    link = cac_link[0] if cac_link else None
+    if not co_file and not link:
+        raise HTTPException(status_code=400, detail="Cần một link (http/https) hoặc một file PDF.")
+    yeu_cau = question.replace(link, " ").strip() if link else question.strip()
+    try:
+        if co_file:
+            du_lieu = file.file.read(tien_ich_ai.MAX_BYTES_TAI_LIEU + 1)
+            if len(du_lieu) > tien_ich_ai.MAX_BYTES_TAI_LIEU:
+                raise tien_ich_ai.LoiTaiLieu("File PDF lớn quá 15MB.")
+            if not tien_ich_ai.la_pdf(file.content_type or "", du_lieu):
+                raise tien_ich_ai.LoiTaiLieu("Chỉ đọc được file PDF.")
+            doc = tien_ich_ai.doc_tai_lieu(pdf_bytes=du_lieu, ten_file=Path(file.filename).name)
+        else:
+            doc = tien_ich_ai.doc_tai_lieu(url=link)
+    except tien_ich_ai.LoiTaiLieu as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except Exception as exc:  # noqa: BLE001 - mang chap chon, timeout...
+        raise HTTPException(status_code=502, detail=f"Không tải được tài liệu ({type(exc).__name__}).") from exc
+    try:
+        from app.core import llm
+
+        answer = tien_ich_ai.doc_va_tra_loi(llm.get_llm("utility"), doc, yeu_cau)
+    except Exception as exc:  # noqa: BLE001
+        raise HTTPException(status_code=502, detail=_loi_ro_rang(exc)) from exc
+    nguon = {k: doc[k] for k in ("title", "url", "kind", "pages", "truncated")}
+    response = {
+        "answer": answer,
+        "agents_used": ["doc_tai_lieu"],
+        "selected_agent": "doc_tai_lieu",
+        "document": nguon,
+    }
+    cau_hoi_luu = question.strip() or f"Đọc tài liệu: {doc['title']}"
+    return _luu_luot_tien_ich(
+        uid, conversation_id, project_id, cau_hoi_luu, {"document": nguon}, response, request_id
+    )
+
+
+def _so_sanh_tai_lieu(uid, conversation_id, project_id, question, cac_link, request_id) -> dict:
+    """2-3 link -> doc tung bai -> mot luot model lap bang so sanh."""
+    from app import tien_ich_ai
+
+    if len(cac_link) > tien_ich_ai.SO_BAI_SO_SANH_TOI_DA:
+        raise HTTPException(
+            status_code=400, detail=f"So sánh tối đa {tien_ich_ai.SO_BAI_SO_SANH_TOI_DA} bài một lần."
+        )
+    docs = []
+    for i, link in enumerate(cac_link, 1):
+        try:
+            docs.append(tien_ich_ai.doc_tai_lieu(url=link))
+        except tien_ich_ai.LoiTaiLieu as exc:
+            raise HTTPException(status_code=400, detail=f"Link {i} ({link}): {exc}") from exc
+        except Exception as exc:  # noqa: BLE001
+            raise HTTPException(
+                status_code=502, detail=f"Không tải được link {i} ({type(exc).__name__})."
+            ) from exc
+    yeu_cau = question
+    for link in cac_link:
+        yeu_cau = yeu_cau.replace(link, " ")
+    try:
+        from app.core import llm
+
+        answer = tien_ich_ai.so_sanh_tai_lieu(llm.get_llm("utility"), docs, yeu_cau.strip())
+    except Exception as exc:  # noqa: BLE001
+        raise HTTPException(status_code=502, detail=_loi_ro_rang(exc)) from exc
+    nguon = [{k: d[k] for k in ("title", "url", "kind", "pages", "truncated")} for d in docs]
+    response = {
+        "answer": answer,
+        "agents_used": ["doc_tai_lieu"],
+        "selected_agent": "doc_tai_lieu",
+        "documents": nguon,
+    }
+    return _luu_luot_tien_ich(
+        uid, conversation_id, project_id, question.strip(), {"documents": nguon}, response, request_id
+    )
+
+
+# --------------------------------------------------------------------------- #
+# Endpoint - literature review tu nguon da trich trong hoi thoai (muc 8.4)
+# --------------------------------------------------------------------------- #
+@app.post("/api/review")
+def literature_review(
+    conversation_id: str = Form(..., description="Hoi thoai can gom nguon"),
+    topic: str = Form("", description="Chu de review (trong = tu suy ra tu ghi chu)"),
+    user_id: str = Form(""),
+    request_id: str = Form(""),
+    authorization: Optional[str] = Header(None),
+):
+    """Gom moi cau tra loi co NGUON trong hoi thoai -> danh so lai trich dan thanh MOT danh
+    muc chung (bang code) -> 1 luot model viet bai review -> go trich dan khong co trong danh
+    muc -> luu nhu mot luot hoi thoai + file .md tai ve duoc. Can dang nhap (hoi thoai luu)."""
+    from app import tien_ich_ai
+
+    uid = _danh_tinh(authorization, user_id)
+    _bat_buoc_co_hoi_thoai(conversation_id, uid)
+    cac_tra_loi = [
+        m["content"]
+        for m in store.lay_tin_nhan(conversation_id)
+        if m["role"] == "assistant" and not (m.get("extras") or {}).get("review")
+    ]
+    try:
+        from app.core import llm
+
+        kq = tien_ich_ai.viet_literature_review(llm.get_llm("utility"), cac_tra_loi, topic)
+    except tien_ich_ai.LoiTaiLieu as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except Exception as exc:  # noqa: BLE001
+        raise HTTPException(status_code=502, detail=_loi_ro_rang(exc)) from exc
+    tieu_de = topic.strip() or "Literature review"
+    markdown = f"# {tieu_de}\n\n{kq['markdown']}\n"
+    response = {
+        "answer": kq["markdown"],
+        "agents_used": ["doc_tai_lieu"],
+        "selected_agent": "literature_review",
+        "review": True,
+        "markdown": markdown,
+        "filename": "literature-review-" + time.strftime("%Y%m%d-%H%M") + ".md",
+        "so_nguon": kq["so_nguon"],
+    }
+    if kq["trich_dan_bi_go"]:
+        response["warnings"] = [
+            f"Đã gỡ {kq['trich_dan_bi_go']} trích dẫn không có trong danh mục nguồn (model tự thêm)."
+        ]
+    cau_hoi = "Xuất literature review" + (f": {topic.strip()}" if topic.strip() else "")
+    return _luu_luot_tien_ich(
+        uid, conversation_id, "", cau_hoi, {"review": True}, response, request_id
+    )
+
+
+# --------------------------------------------------------------------------- #
+# Endpoint - goi y cau hoi tiep theo (muc 8.2 KE_HOACH_NANG_CAP)
+# --------------------------------------------------------------------------- #
+@app.post("/api/suggest")
+def suggest(
+    question: str = Form("", description="Cau hoi cua nguoi dung o luot vua xong"),
+    answer: str = Form(..., description="Cau tra loi vua hien tren UI"),
+):
+    """2-3 cau hoi goi y (mot luot model utility). Khong luu DB, loi thi UI chi an nut di."""
+    if not (answer or "").strip():
+        raise HTTPException(status_code=400, detail="Khong co cau tra loi de goi y.")
+    try:
+        from app import tien_ich_ai
+        from app.core import llm
+
+        return {"suggestions": tien_ich_ai.goi_y_cau_hoi(llm.get_llm("utility"), question, answer)}
     except Exception as exc:  # noqa: BLE001
         raise HTTPException(status_code=502, detail=_loi_ro_rang(exc)) from exc
 

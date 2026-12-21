@@ -138,7 +138,11 @@ def xac_minh_google(id_token_str: str) -> dict:
             settings.google_client_id,
         )
     except Exception as exc:  # thư viện ném ValueError cho mọi kiểu token hỏng
-        raise LoiDangNhap(f"Token Google khong hop le: {exc}") from exc
+        # Chi tiết lỗi (audience, hạn token...) chỉ ghi log, không trả về trình duyệt.
+        import logging
+
+        logging.getLogger(__name__).warning("Xac minh Google ID token that bai: %s", exc)
+        raise LoiDangNhap("Token Google khong hop le hoac da het han, vui long dang nhap lai.") from exc
 
     if not thong_tin.get("sub"):
         raise LoiDangNhap("Token Google thieu dinh danh nguoi dung.")

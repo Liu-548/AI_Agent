@@ -341,3 +341,111 @@ def test_chuyen_sau_khach_khong_luu_va_khong_mo_hoi_thoai_nguoi_khac(monkeypatch
     r = client.post("/api/deep_research", data={"question": "B chen vao", "conversation_id": cid},
                     headers=_bearer(auth_mod, B))
     assert r.status_code == 404
+
+
+# --- Chon agent truc tiep (port tu nhanh 14/10 cua Hoang) ---
+def test_agent_options_tra_model_da_cau_hinh_khong_lo_api_key(monkeypatch, tmp_path):
+    api_mod, _, _ = _nap(monkeypatch, tmp_path)
+    client = TestClient(api_mod.app)
+
+    r = client.get("/api/agent-options")
+
+    assert r.status_code == 200
+    options = r.json()["options"]
+    assert {item["agent"] for item in options} == {
+        "supervisor",
+        "research_agent",
+        "vision_agent",
+    }
+    assert {
+        item["agent"]: item["model"] for item in options
+    } == {
+        agent: api_mod._model_spec_for_agent(agent)
+        for agent in ("supervisor", "research_agent", "vision_agent")
+    }
+    assert all("api_key" not in item for item in options)
+
+
+@pytest.mark.parametrize(
+    ("agent", "factory_name"),
+    (("research_agent", "_get_research_graph"), ("vision_agent", "_get_vision_graph")),
+)
+def test_chon_agent_goi_dung_graph_va_luu_metadata(
+    monkeypatch, tmp_path, agent, factory_name
+):
+    api_mod, auth_mod, _ = _nap(monkeypatch, tmp_path)
+    invocations = []
+
+    class _GraphDaChon:
+        @staticmethod
+        def invoke(state, config=None):
+            invocations.append(state)
+            return {"messages": []}
+
+    monkeypatch.setattr(api_mod, factory_name, lambda: _GraphDaChon)
+    client = TestClient(api_mod.app)
+
+    r = client.post(
+        "/api/ask",
+        data={"question": "Xin chao", "agent": agent},
+        headers=_bearer(auth_mod, A),
+    )
+
+    assert r.status_code == 200
+    assert len(invocations) == 1
+    assert r.json()["selected_agent"] == agent
+    assert r.json()["selected_model"] == api_mod._model_spec_for_agent(agent)
+    assert r.json()["agents_used"] == [agent]
+
+    conversation = client.get(
+        f"/api/conversations/{r.json()['conversation_id']}",
+        headers=_bearer(auth_mod, A),
+    ).json()
+    assistant_message = conversation["messages"][-1]
+    assert assistant_message["extras"]["selected_agent"] == agent
+    assert (
+        assistant_message["extras"]["selected_model"]
+        == api_mod._model_spec_for_agent(agent)
+    )
+
+
+@pytest.mark.parametrize(
+    "data",
+    (
+        {"question": "Xin chao", "agent": "unknown_agent"},
+        {"question": "Xin chao", "agent": "research_agent", "model": "unconfigured/model"},
+    ),
+)
+def test_tu_choi_agent_hoac_model_khong_hop_le(monkeypatch, tmp_path, data):
+    api_mod, _, _ = _nap(monkeypatch, tmp_path)
+    client = TestClient(api_mod.app)
+
+    r = client.post("/api/ask", data=data)
+
+    assert r.status_code == 422
+
+
+# ---- Supervisor làm rơi mục NGUỒN (gặp khi test câu hỏi thật 28/11/2026) ---- #
+def test_bu_danh_sach_nguon_khi_supervisor_lam_roi():
+    from langchain_core.messages import AIMessage, ToolMessage
+
+    from app.api import bu_danh_sach_nguon
+
+    tool = ToolMessage(
+        content="TÓM TẮT\n- Ý một [news: gn-aaaa1111].\n\nNGUỒN\n[1] news: gn-aaaa1111\n[2] news: gn-bbbb2222",
+        tool_call_id="t1", name="research_agent_tool",
+    )
+    result = {"messages": [tool, AIMessage(content="x")]}
+    tra_loi = "- Ý một [1].\n- Ý hai [2]."
+    moi = bu_danh_sach_nguon(tra_loi, result)
+    assert moi.startswith(tra_loi) and "NGUỒN\n[1] news: gn-aaaa1111" in moi
+    # Đã có mục NGUỒN, hoặc không trích dẫn gì -> giữ nguyên.
+    assert bu_danh_sach_nguon(tra_loi + "\n\nNGUỒN\n[1] x", result).count("NGUỒN") == 1
+    assert bu_danh_sach_nguon("Xin chào!", result) == "Xin chào!"
+
+
+def test_ma_tin_viet_bang_gach_noi_unicode_duoc_doi_ve_ascii():
+    from app.api import chuan_trich_dan
+
+    assert chuan_trich_dan("[1] news: gn‑e770246a") == "[1] news: gn-e770246a"
+    assert chuan_trich_dan("theo 【2】") == "theo [2]"

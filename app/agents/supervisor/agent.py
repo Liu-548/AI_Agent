@@ -9,6 +9,7 @@ from langchain_core.tools import BaseTool, tool
 from langgraph.prebuilt import create_react_agent
 
 from app.agents import agent_catalog
+from app.core.ngay_hien_tai import kem_ngay
 from app.agents.supervisor.budget import CALL_BUDGET_CONFIG_KEY, CallBudget
 from app.agents.supervisor.prompts import SUPERVISOR_PROMPT_TEMPLATE
 from app.agents.supervisor.tools import SUPERVISOR_TOOLS, _chay_agent_con
@@ -74,8 +75,6 @@ def build_supervisor(
     agents: Optional[List] = None,   # Hỗ trợ alias cho các test contract cũ
     tools: Optional[List] = None,
     prompt: Optional[str] = None,
-    sub_agent_model=None,           # Giữ tham số cho mock model trong pytest
-    output_mode: str = "full_history",
 ):
     """Trả về CompiledStateGraph của Supervisor chạy theo mô hình Tool-calling (ReAct)."""
     from app.core import config as app_config
@@ -113,6 +112,6 @@ def build_supervisor(
         create_react_agent(
             model=model,
             tools=tools,
-            prompt=prompt,
+            prompt=kem_ngay(prompt),
         )
     )

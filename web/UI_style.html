@@ -98,6 +98,14 @@ body.sidebar-hidden .sidebar{margin-left:-280px;}
 .logo svg{width:17px;height:17px;}
 .side-title{font-size:14px;font-weight:650;letter-spacing:-.01em;flex:1;}
 .side-title small{display:block;font-size:11px;font-weight:500;color:var(--muted);letter-spacing:.02em;}
+/* Chon agent truc tiep (port tu nhanh 14/10) */
+.agent-picker{padding:8px 14px 12px;}
+.agent-picker label{display:block;margin:0 0 6px;color:var(--muted);font-size:11px;font-weight:650;letter-spacing:.04em;text-transform:uppercase;}
+.agent-picker select{display:block;width:100%;min-width:0;padding:10px 11px;border:1px solid var(--border);border-radius:10px;
+  background:var(--surface);color:var(--text);font-family:inherit;font-size:12.5px;font-weight:500;line-height:1.35;outline:none;cursor:pointer;}
+.agent-picker select:focus{border-color:var(--accent);box-shadow:0 0 0 2px var(--accent-soft);}
+.agent-picker option{background:var(--surface);color:var(--text);}
+.route-model{color:var(--muted);font-size:11.5px;overflow-wrap:anywhere;}
 
 .icon-btn{
   width:32px;height:32px;min-width:32px;border-radius:9px;
@@ -373,6 +381,22 @@ body.gon .route,body.gon .agent-note{display:none;}
 .tom-tat:not(:empty){margin-top:10px;padding:10px 13px;border-radius:10px;background:var(--surface-2);}
 .tom-tat .lbl{font-size:11px;color:var(--muted);font-weight:650;display:block;margin-bottom:4px;letter-spacing:.02em;}
 .chu-btn{font-size:12.5px;font-weight:700;width:auto;padding:0 7px;}
+/* Ban nhap luc stream (muc 8.6). .cho/.answer co display rieng -> phai ep [hidden]. */
+.cho[hidden],.answer.nhap[hidden]{display:none;}
+.answer.nhap .nhap-tt{font-weight:500;color:var(--muted);font-size:11.5px;}
+.answer.nhap .md > :last-child::after{content:"▍";margin-left:1px;color:var(--supervisor);animation:nhapNhay 1s steps(1) infinite;}
+@keyframes nhapNhay{50%{opacity:0;}}
+@media (prefers-reduced-motion:reduce){.answer.nhap .md > :last-child::after{animation:none;}}
+/* Goi y cau hoi tiep theo (muc 8.2) */
+.fc-pdf{display:flex;align-items:center;justify-content:center;font-size:10px;font-weight:700;color:var(--research);
+  border:1px solid var(--border);border-radius:8px;width:38px;height:38px;}
+.goi-y{display:flex;flex-direction:column;align-items:flex-start;gap:6px;margin-top:10px;}
+.goi-y .lbl{font-size:11px;color:var(--muted);font-weight:650;letter-spacing:.02em;}
+.goi-y button{border:1px solid var(--border);background:var(--surface);color:var(--text);border-radius:10px;
+  padding:7px 12px;font-size:12.5px;line-height:1.35;text-align:left;cursor:pointer;font-family:inherit;max-width:100%;}
+.goi-y button::before{content:"↳ ";color:var(--muted);}
+@media (hover:hover) and (pointer:fine){.goi-y button:hover{border-color:var(--supervisor);color:var(--supervisor);}}
+@media (pointer:coarse){.goi-y button{min-height:44px;}}
 @media (pointer:coarse){.ans-tools button{min-height:44px;}}
 .md p{margin:0 0 9px;}
 .md p:last-child{margin-bottom:0;}
@@ -875,6 +899,9 @@ body.gon .route,body.gon .agent-note{display:none;}
 </head>
 <body class="sidebar-hidden">
 <script>
+/* URL xem truoc cua cac anh dang dinh kem (xem veChip...). */
+let urlChipCu = [];
+
   /* Chay TRUOC khi trinh duyet ve giao dien: man hinh rong thi mo san sidebar,
      dien thoai thi de dong. Lam o day thay vi trong script cuoi trang de nguoi
      dung khong thay sidebar nhay mot cai roi moi bien mat. */
@@ -917,6 +944,15 @@ body.gon .route,body.gon .agent-note{display:none;}
     <button class="icon-btn" id="btn-collapse" title="Ẩn thanh bên" type="button">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 6l-6 6 6 6"/></svg>
     </button>
+  </div>
+
+  <div class="agent-picker">
+    <label for="agent-select">Agent / Chế độ</label>
+    <select id="agent-select" aria-label="Chọn agent">
+      <option value="supervisor">Supervisor (tự định tuyến — mặc định)</option>
+      <option value="research_agent">Research Agent (chỉ tra cứu văn bản)</option>
+      <option value="vision_agent">Vision Agent (chỉ đọc ảnh)</option>
+    </select>
   </div>
 
   <button class="new-btn" id="btn-new" type="button">
@@ -979,6 +1015,9 @@ body.gon .route,body.gon .agent-note{display:none;}
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg>
       <span class="chu">Ảnh</span><b id="tv-so">0</b>
     </button>
+    <button class="icon-btn" id="btn-review" title="Xuất literature review từ các nguồn trong hội thoại" type="button">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20V3H6.5A2.5 2.5 0 0 0 4 5.5v14z"/><path d="M8 7h8M8 11h6"/></svg>
+    </button>
     <button class="icon-btn" id="btn-tai" title="Tải hội thoại về (.md)" type="button">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4v11M7 11l5 5 5-5M5 20h14"/></svg>
     </button>
@@ -1031,10 +1070,10 @@ body.gon .route,body.gon .agent-note{display:none;}
       </div>
       <div class="chips-anh" id="chips-anh" aria-label="Gợi ý cho ảnh này"></div>
       <form class="bar" id="form">
-        <button type="button" class="icon-btn" id="btn-attach" title="Đính kèm ảnh">
+        <button type="button" class="icon-btn" id="btn-attach" title="Đính kèm ảnh, video hoặc PDF">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21.4 11.1 12.3 20a5.5 5.5 0 0 1-7.8-7.8l9.2-9.1a3.7 3.7 0 1 1 5.2 5.2l-9.2 9.1a1.8 1.8 0 1 1-2.6-2.6l8.5-8.4"/></svg>
         </button>
-        <input type="file" id="file-input" accept="image/png,image/jpeg,image/webp,image/bmp,video/mp4,video/webm,video/quicktime" multiple hidden>
+        <input type="file" id="file-input" accept="image/png,image/jpeg,image/webp,image/bmp,video/mp4,video/webm,video/quicktime,application/pdf,.pdf" multiple hidden>
         <textarea id="question" rows="1" placeholder="Nhắn cho Supervisor..."></textarea>
         <select id="research-mode" class="mode-select" aria-label="Chế độ tra cứu" title="Chế độ tra cứu của Research Agent">
           <option value="eco">Tiết kiệm</option>
@@ -1177,8 +1216,8 @@ const LS_USER = "vaai_user_id";
 const LS_API = "vaai_api_base";
 const LS_THEME = "vaai_theme";
 
-const AGENT_LABEL = { research_agent: "Research Agent", vision_agent: "Vision Agent" };
-const AGENT_CLASS = { research_agent: "research", vision_agent: "vision" };
+const AGENT_LABEL = { research_agent: "Research Agent", vision_agent: "Vision Agent", doc_tai_lieu: "Đọc tài liệu", literature_review: "Literature review" };
+const AGENT_CLASS = { research_agent: "research", vision_agent: "vision", doc_tai_lieu: "research", literature_review: "research" };
 /* Agent chu de ben trong Research Agent (RESEARCH_ARCH=topics) */
 const TOPIC_LABEL = {
   scholar_agent: "Bài báo", explainer_agent: "Giải thích", news_agent: "Tin tức",
@@ -1639,8 +1678,17 @@ function htmlBubbleUser(noiDung, anhBase64, soAnh, dsAnh, dsSo, video) {
     (anhBase64 ? '<img src="data:image/jpeg;base64,' + anhBase64 + '" alt="Ảnh đã gửi">' + htmlSoAnh(soAnh) : "") + "</div>";
 }
 
-function htmlTuyenDuong(agentsUsed, trace, cheDo) {
+function htmlTuyenDuong(agentsUsed, trace, cheDo, selectedAgent, selectedModel) {
   const pill = (cls, text) => '<span class="pill ' + cls + '"><span class="led"></span>' + text + "</span>";
+  const nhanModel = (chu) => selectedModel ? '<span class="route-model">⚡ ' + chu + ": " + escapeHtml(selectedModel) + "</span>" : "";
+  if (selectedAgent && selectedAgent !== "supervisor") {
+    /* Nguoi dung chon goi thang mot agent: khong co buoc dieu phoi. */
+    let h1 = pill(AGENT_CLASS[selectedAgent] || "supervisor", AGENT_LABEL[selectedAgent] || escapeHtml(selectedAgent));
+    if (selectedAgent === "research_agent" && trace && trace.length) {
+      h1 += [...new Set(trace.map((t) => t.topic))].map((t) => pill("topic", TOPIC_LABEL[t] || t)).join("");
+    }
+    return '<div class="route">' + h1 + nhanModel("Model") + "</div>";
+  }
   let h = pill("supervisor", "Supervisor");
   if (!agentsUsed || !agentsUsed.length) {
     h += '<span class="sep">→</span>' + pill("supervisor", "Tự trả lời");
@@ -1655,7 +1703,7 @@ function htmlTuyenDuong(agentsUsed, trace, cheDo) {
     });
     h += '<span class="sep">→</span>' + pill("supervisor", "Tổng hợp");
   }
-  return '<div class="route">' + h + "</div>";
+  return '<div class="route">' + h + nhanModel("Model điều phối") + "</div>";
 }
 
 /* Agent chu de nao da chay, voi cau hoi con nao, ket qua ra sao - de nguoi cham
@@ -2063,7 +2111,7 @@ function htmlTraLoi(answer, extras, anhNguon) {
   if (e.warnings && e.warnings.length) {
     html += '<div class="warn">' + e.warnings.map(escapeHtml).join("<br>") + "</div>";
   }
-  html += htmlTuyenDuong(e.agents_used, e.research_trace, e.research_mode);
+  html += htmlTuyenDuong(e.agents_used, e.research_trace, e.research_mode, e.selected_agent, e.selected_model);
   html += htmlTrace(e.research_trace);
 
   const tra = e.agent_answers || {};
@@ -2316,7 +2364,7 @@ function maLuotMoi() {
   return (window.crypto && crypto.randomUUID) ? crypto.randomUUID() : Date.now().toString(36) + Math.random().toString(36).slice(2);
 }
 
-async function gui(cauHoi, dsFile, video) {
+async function gui(cauHoi, dsFile, video, pdf, review) {
   if (state.sending) return;
   /* dsFile: mang anh (0-5). Goi kieu cu gui(q, file) van chay. video: xem tachKhungVideo. */
   dsFile = Array.isArray(dsFile) ? dsFile : (dsFile ? [dsFile] : []);
@@ -2326,8 +2374,13 @@ async function gui(cauHoi, dsFile, video) {
   capNhatNutGui();
 
   hienManChao(false);
+  /* Goi y cua luot truoc het tac dung khi da hoi tiep. */
+  document.querySelectorAll("#thread .goi-y").forEach((g) => g.remove());
   /* Che do chuyen sau chi cho cau hoi chu (khong anh): /api/deep_research tra bao cao .md. */
-  const sau = !file && $("btn-sau").getAttribute("aria-pressed") === "true";
+  /* Doc tai lieu (muc 8.1): dinh kem PDF, hoac cau hoi chu co link -> /api/read. */
+  const docTL = !review && (!!pdf || (!file && /https?:\/\/\S/i.test(cauHoi)));
+  /* review (muc 8.4): { topic } -> /api/review gom nguon cua hoi thoai dang mo. */
+  const sau = !review && !file && !docTL && $("btn-sau").getAttribute("aria-pressed") === "true";
   const thread = $("thread");
   const turn = document.createElement("div");
   turn.className = "turn";
@@ -2335,6 +2388,7 @@ async function gui(cauHoi, dsFile, video) {
   const anhTam = dsAnhTam.length === 1 && !video ? dsAnhTam[0] : null;
   turn.innerHTML =
     '<div class="bubble-user">' + escapeHtml(cauHoi) +
+    (pdf ? '<span class="vd-nhan-tin">📄 ' + escapeHtml(pdf.name) + "</span>" : "") +
     (video ? '<img src="' + video.poster + '" alt="Khung đầu của video"><span class="vd-nhan-tin">▶ Video ' +
       giayVN(video.duration) + " · " + video.frames.length + " khung</span>" : "") +
     (anhTam ? '<img src="' + anhTam + '" alt="Ảnh đã gửi">' : "") +
@@ -2354,7 +2408,8 @@ async function gui(cauHoi, dsFile, video) {
   body.append("request_id", state.maLuot);
   if (state.currentId) body.append("conversation_id", state.currentId);
   else if (state.projectMoi) body.append("project_id", state.projectMoi);
-  if (video) {
+  if (pdf) body.append("file", pdf);
+  else if (video) {
     video.frames.forEach((f) => body.append("video_frames", f));
     body.append("video_times", JSON.stringify(video.times));
     body.append("video_duration", String(video.duration));
@@ -2362,9 +2417,24 @@ async function gui(cauHoi, dsFile, video) {
   else dsFile.forEach((f) => body.append("files", f));
   const cheDo = $("research-mode");
   if (!cheDo.disabled || sau) body.append("research_mode", cheDo.value);
+  if (review) body.append("topic", review.topic || "");
+  if (!sau && !docTL && !review) {
+    const chonAgent = $("agent-select");
+    body.append("agent", chonAgent.value || "supervisor");
+    const mdl = chonAgent.selectedOptions[0] && chonAgent.selectedOptions[0].dataset.model;
+    if (mdl) body.append("model", mdl);
+  }
 
   try {
-    const data = await api(sau ? "/api/deep_research" : "/api/ask", { method: "POST", body: body, signal: state.boDung.signal });
+    let data = null;
+    const duongThuong = review ? "/api/review" : docTL ? "/api/read" : (sau ? "/api/deep_research" : "/api/ask");
+    if (duongThuong === "/api/ask" && window.ReadableStream && window.TextDecoder) {
+      /* Muc 8.6: chu cua Supervisor hien dan. Server cu chua co /api/ask_stream -> null -> goi nhu cu. */
+      const nhap = taoBanNhap(turn);
+      try { data = await apiStream("/api/ask_stream", body, nhap.nhan, state.boDung.signal); }
+      finally { nhap.xoa(); }
+    }
+    if (data === null) data = await api(duongThuong, { method: "POST", body: body, signal: state.boDung.signal });
     if (data && data.cancelled) throw Object.assign(new Error("cancelled"), { name: "AbortError" });
     const dots = turn.querySelector(".cho");
     const { answer, ...extras } = data;
@@ -2380,6 +2450,7 @@ async function gui(cauHoi, dsFile, video) {
       if (o) o.insertAdjacentHTML("beforeend", htmlSoAnh(so));
     });
     cuonLaiKhiAnhXong(turn);
+    if (!sau && !review && answer && !data.warnings) napGoiY(turn, cauHoi, answer);
 
     if (data.conversation_id && data.conversation_id !== state.currentId) {
       state.currentId = data.conversation_id;
@@ -2410,7 +2481,7 @@ async function gui(cauHoi, dsFile, video) {
       nut.type = "button";
       nut.className = "thu-lai";
       nut.textContent = "Thử lại";
-      nut.onclick = () => { turn.remove(); gui(cauHoi, dsFile, video); };
+      nut.onclick = () => { turn.remove(); gui(cauHoi, dsFile, video, pdf, review); };
       const hang = document.createElement("div");
       hang.className = "nut-hang";
       hang.append(nutSua, nut);
@@ -2634,12 +2705,20 @@ function hoiVeAnh(stt) {
    fileDinhKem = anh dau tien (giu cho cac cho chi can biet "co anh hay khong"). */
 const SO_ANH_MOI_TIN = 5;
 let dsFileDinhKem = [];
+let pdfDinhKem = null; // muc 8.1: mot file PDF thay cho anh/video
 let fileDinhKem = null;
 
 function veFileDinhKem() {
   fileDinhKem = dsFileDinhKem[0] || (videoDinhKem ? videoDinhKem.frames[0] : null);
   const chip = $("filechip");
   $("file-input").value = "";
+  if (pdfDinhKem) {
+    $("filechip-ds").innerHTML = '<div class="fc-o fc-pdf" aria-hidden="true">PDF</div>';
+    $("filechip-name").textContent = pdfDinhKem.name;
+    chip.classList.add("show");
+    capNhatNutGui(); veChipAnh(); capNhatChipAnh();
+    return;
+  }
   if (videoDinhKem) {
     $("filechip-ds").innerHTML = '<div class="fc-o"><img src="' + videoDinhKem.poster + '" alt="Khung đầu của video"><span class="fc-so">▶</span></div>';
     $("filechip-name").textContent = "Video " + giayVN(videoDinhKem.duration) + " · " + videoDinhKem.frames.length + " khung";
@@ -2653,8 +2732,11 @@ function veFileDinhKem() {
     return;
   }
   const n = dsFileDinhKem.length;
+  /* Moi lan ve lai chip lai tao URL moi cho anh xem truoc: thu hoi URL cu de khong ro bo nho. */
+  urlChipCu.forEach((u) => URL.revokeObjectURL(u));
+  urlChipCu = dsFileDinhKem.map((f) => URL.createObjectURL(f));
   $("filechip-ds").innerHTML = dsFileDinhKem.map((f, i) =>
-    '<div class="fc-o"><img src="' + URL.createObjectURL(f) + '" alt="Ảnh đính kèm ' + (i + 1) + '">' +
+    '<div class="fc-o"><img src="' + urlChipCu[i] + '" alt="Ảnh đính kèm ' + (i + 1) + '">' +
     (n > 1 ? '<span class="fc-so">' + (i + 1) + "</span>" : "") +
     '<button type="button" data-bo-anh="' + i + '" title="Bỏ ảnh này" aria-label="Bỏ ảnh ' + (i + 1) + '">' +
     '<svg viewBox="0 0 24 24" width="10" height="10" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round"><path d="M18 6 6 18M6 6l12 12"/></svg></button></div>'
@@ -2733,6 +2815,15 @@ const giayVN = (t) => String(Math.round(t * 10) / 10).replace(".", ",") + "s";
    Co video trong lua chon -> chuyen sang che do video (mot video mot tin nhan). */
 function themFile(ds) {
   const tatCa = [...(ds || [])];
+  const pdf = tatCa.find((f) => f && (f.type === "application/pdf" || /\.pdf$/i.test(f.name || "")));
+  if (pdf) {
+    if (tatCa.length > 1) toast("Mỗi tin nhắn đọc một file PDF; các file khác được bỏ qua.");
+    if (pdf.size > 15 * 1024 * 1024) { toast("File PDF lớn quá 15MB."); return; }
+    dsFileDinhKem = []; videoDinhKem = null; pdfDinhKem = pdf;
+    veFileDinhKem();
+    return;
+  }
+  pdfDinhKem = null;
   const vd = tatCa.find((f) => f && (f.type || "").startsWith("video/"));
   if (vd) { if (tatCa.length > 1) toast("Mỗi tin nhắn gửi một video; các ảnh đi kèm được bỏ qua."); datVideo(vd); return; }
   if (videoDinhKem) { videoDinhKem = null; }
@@ -2748,6 +2839,7 @@ function themFile(ds) {
 /* Giu ten cu: datFile(null) = bo het (ca video); datFile(f) = chi mot anh nay. */
 function datFile(f) {
   dsFileDinhKem = f ? [f] : [];
+  pdfDinhKem = null;
   videoDinhKem = null;
   veFileDinhKem();
 }
@@ -2974,6 +3066,12 @@ function ganSuKien() {
   document.querySelectorAll("button[title]:not([aria-label])").forEach((b) => b.setAttribute("aria-label", b.title));
 
   /* --- tai hoi thoai ve .md: doc lai tu server de lay ban markdown goc --- */
+  $("btn-review").onclick = () => {
+    if (state.sending) return;
+    if (!state.currentId) { toast("Cần một hội thoại đã lưu (đăng nhập) có câu trả lời kèm nguồn."); return; }
+    const c = state.conversations.find((x) => x.id === state.currentId);
+    gui("Xuất literature review", [], null, null, { topic: (c && c.title) || "" });
+  };
   $("btn-tai").onclick = async () => {
     if (!state.currentId) { toast("Chưa có hội thoại nào được lưu để tải."); return; }
     try {
@@ -3031,10 +3129,11 @@ function ganSuKien() {
     if (!q) return;
     const f = dsFileDinhKem.slice();
     const vd = videoDinhKem;
+    const pdf = pdfDinhKem;
     ta.value = "";
     tuGianTextarea();
     datFile(null);
-    gui(q, f, vd);
+    gui(q, f, vd, pdf);
   });
 
   /* --- keo tha anh vao o nhap --- */
@@ -3317,7 +3416,130 @@ async function luuMove() {
   veChanTrang();
   napDanhSach();
   ganNutCheDo();
+  napLuaChonAgent();
 })();
+
+/* Streaming (muc 8.6): POST roi doc SSE "data: {...}". Tra response cua /api/ask khi gap su
+   kien "done"; null neu server chua co endpoint nay (de goi /api/ask nhu cu). */
+async function apiStream(path, body, onEvent, signal) {
+  const headers = state.token ? { "Authorization": "Bearer " + state.token } : {};
+  const res = await fetch(state.apiBase + path, { method: "POST", body: body, headers: headers, signal: signal });
+  const hetPhien = () => { dangXuat(true); return new Error("Phiên đăng nhập đã hết hạn, vui lòng đăng nhập lại."); };
+  if (res.status === 404 || res.status === 405) return null;
+  if (!res.ok || !res.body) {
+    let d = null;
+    try { d = await res.json(); } catch (e) { d = null; }
+    if (res.status === 401 && state.loginRequired) throw hetPhien();
+    const msg = (d && d.detail) || ("Lỗi máy chủ (mã " + res.status + ").");
+    throw new Error(typeof msg === "string" ? msg : JSON.stringify(msg));
+  }
+  const reader = res.body.getReader();
+  const dec = new TextDecoder();
+  let buf = "";
+  for (;;) {
+    const { value, done } = await reader.read();
+    if (done) break;
+    buf += dec.decode(value, { stream: true });
+    let i;
+    while ((i = buf.indexOf("\n\n")) >= 0) {
+      const khoi = buf.slice(0, i);
+      buf = buf.slice(i + 2);
+      const dl = khoi.split("\n").filter((l) => l.startsWith("data: ")).map((l) => l.slice(6)).join("\n");
+      if (!dl) continue;   /* dong ": ping" giu ket noi */
+      const ev = JSON.parse(dl);
+      if (ev.type === "done") return ev.data;
+      if (ev.type === "error") {
+        if (ev.status === 401 && state.loginRequired) throw hetPhien();
+        throw new Error(typeof ev.detail === "string" ? ev.detail : JSON.stringify(ev.detail));
+      }
+      onEvent(ev);
+    }
+  }
+  throw new Error("Kết nối bị ngắt trước khi có câu trả lời. Hãy thử lại.");
+}
+
+/* Ban nhap trong luc stream: chu Supervisor dang viet, ve lai moi khung hinh. Su kien "tool"
+   = Supervisor vua quyet dinh goi agent con -> chu viet truoc do khong phai cau tra loi cuoi,
+   xoa nhap va hien lai hieu ung cho. Ban chinh thuc (htmlTraLoi) ve de len khi xong. */
+const TEN_TOOL_CHO = { research_agent_tool: "Research Agent", vision_agent_tool: "Vision Agent" };
+function taoBanNhap(turn) {
+  const cho = turn.querySelector(".cho");
+  const el = document.createElement("div");
+  el.className = "answer nhap";
+  el.hidden = true;
+  el.innerHTML = '<div class="who">Supervisor <span class="nhap-tt">đang viết…</span></div><div class="md"></div>';
+  if (cho) cho.before(el);
+  let chu = "", hen = 0;
+  const ve = () => {
+    hen = 0;
+    /* Chi bam day khi nguoi dung dang o cuoi; ho cuon len doc thi de yen. */
+    const s = $("scroll");
+    const oCuoi = s.scrollHeight - s.scrollTop - s.clientHeight < 120;
+    el.querySelector(".md").innerHTML = renderMd(chu);
+    if (oCuoi) xuongCuoi();
+  };
+  return {
+    nhan(ev) {
+      if (ev.type === "tool") {
+        chu = "";
+        el.hidden = true;
+        if (cho) cho.hidden = false;
+        if (TEN_TOOL_CHO[ev.name]) toast("Đang hỏi " + TEN_TOOL_CHO[ev.name] + "…");
+        return;
+      }
+      if (ev.type !== "token") return;
+      chu += ev.text;
+      if (el.hidden) { el.hidden = false; if (cho) cho.hidden = true; }
+      if (!hen) hen = requestAnimationFrame(ve);
+    },
+    xoa() {
+      if (hen) cancelAnimationFrame(hen);
+      el.remove();
+      if (cho) cho.hidden = false;
+    },
+  };
+}
+
+/* Goi y 2-3 cau hoi tiep theo duoi cau tra loi MOI NHAT. Chay nen, khong chan gi:
+   loi (model qua tai, server cu chua co /api/suggest) thi im lang, khong hien gi. */
+async function napGoiY(turn, cauHoi, answer) {
+  const khoi = turn.querySelector(".answer");
+  if (!khoi) return;
+  const body = new FormData();
+  body.append("question", cauHoi);
+  body.append("answer", answer);
+  let ds = [];
+  try { ds = (await api("/api/suggest", { method: "POST", body: body })).suggestions || []; } catch (e) { return; }
+  /* Bo goi y neu nguoi dung da hoi tiep (luot nay khong con la luot cuoi). KHONG xet
+     state.sending: luc /api/suggest tra ve, gui() co the van dang nap lai sidebar. */
+  if (!ds.length || !turn.isConnected || turn !== $("thread").lastElementChild) return;
+  const hop = document.createElement("div");
+  hop.className = "goi-y";
+  hop.innerHTML = '<span class="lbl">Hỏi tiếp</span>' +
+    ds.map((q, i) => '<button type="button" data-goi-y="' + i + '">' + escapeHtml(q) + "</button>").join("");
+  hop.onclick = (e) => {
+    const nut = e.target.closest("[data-goi-y]");
+    if (nut && !state.sending) gui(ds[+nut.dataset.goiY]);
+  };
+  khoi.appendChild(hop);
+}
+
+/* Chon agent: hoi server model dang cau hinh cho tung agent de hien len route.
+   Server cu chua co /api/agent-options -> van chon duoc, chi khong hien model. */
+async function napLuaChonAgent() {
+  const sel = $("agent-select");
+  try {
+    const data = await api("/api/agent-options");
+    (data.options || []).forEach((o) => {
+      const opt = [...sel.options].find((x) => x.value === o.agent);
+      if (opt) opt.dataset.model = o.model || "";
+    });
+  } catch (e) { /* bo qua */ }
+  let daLuu = "";
+  try { daLuu = localStorage.getItem("vaai_agent") || ""; } catch (e) {}
+  if ([...sel.options].some((x) => x.value === daLuu)) sel.value = daLuu;
+  sel.onchange = () => { try { localStorage.setItem("vaai_agent", sel.value); } catch (e) {} };
+}
 
 /* Nut chon che do tra cuu. Server quyet dinh co dung duoc khong: chi RESEARCH_ARCH=topics
    moi co SearchProfile, che do "single" thi nut bi khoa (gui len cung khong co tac dung). */

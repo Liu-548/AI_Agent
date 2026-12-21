@@ -36,6 +36,7 @@ def _capture_supervisor_defaults(monkeypatch, scope: str):
     _set_scope(monkeypatch, scope)
     captured = {}
     model = FakeToolCallingModel(responses=[AIMessage(content="done")])
+    monkeypatch.setattr(supervisor_agent, "kem_ngay", lambda prompt: prompt)
 
     def fake_create_react_agent(model, tools, prompt):
         model.bind_tools(tools)

@@ -14,6 +14,7 @@ def _build_and_capture(monkeypatch, scope, **kwargs):
 
     captured = {}
     monkeypatch.setattr(config_module, "settings", Settings(app_scope=scope))
+    monkeypatch.setattr(supervisor_agent, "kem_ngay", lambda prompt: prompt)
     monkeypatch.setattr(
         supervisor_agent,
         "create_react_agent",

@@ -215,6 +215,8 @@ _TIEU_DE_RE = re.compile(r"^\s*(?:#{1,6}\s+(.+?)|\*\*([^*]+)\*\*:?)\s*$")
 # "năm" cố ý không có: "năm nghiên cứu" còn nghĩa là năm làm nghiên cứu.
 _SO_CHU_VIET = dict(hai=2, ba=3, bốn=4, sáu=6, bảy=7, tám=8, chín=9, mười=10)
 _DEM_BAI_RE = re.compile(rf"\b(\d{{1,3}}|{'|'.join(_SO_CHU_VIET)})\s+(?:bài|nghiên cứu)\b", re.I)
+# Model đôi khi lẫn chữ Hán/Nhật/Hàn vào câu tiếng Việt ("khí溶胶" thay cho "khí dung").
+_CJK_RE = re.compile(r"[\u3040-\u30ff\u3400-\u9fff\uac00-\ud7af]")
 _CHAN = "\u2060"  # tach_cau() bỏ "12." của câu mở đầu bằng "12.5%": chặn bằng ký tự không in
 
 
@@ -277,7 +279,7 @@ def soi_tra_loi(nhap: str, bang_chung: Sequence[BangChung]) -> Tuple[str, List[s
         for c in _cac_cau(dong):
             if not _TRICH_RE.search(c):
                 chua_ro.append(c)
-            elif _NGUON_NGOAI_RE.search(c) or not cau_co_can_cu(c, so_theo_bai):
+            elif _NGUON_NGOAI_RE.search(c) or _CJK_RE.search(c) or not cau_co_can_cu(c, so_theo_bai):
                 xoa += 1
             else:
                 giu.append(c)
@@ -294,7 +296,7 @@ def soi_tra_loi(nhap: str, bang_chung: Sequence[BangChung]) -> Tuple[str, List[s
     for c in chua_ro:
         if len(c.split()) < 4 or c.lstrip().startswith("#"):
             continue  # "Tuy nhiên." hay tiêu đề lạc, không phải một ý
-        if _TRICH_RE.search(c) or _NGUON_NGOAI_RE.search(c) or cac_so(c):
+        if _TRICH_RE.search(c) or _NGUON_NGOAI_RE.search(c) or _CJK_RE.search(c) or cac_so(c):
             xoa += 1
         elif c not in sach:
             sach.append(c)

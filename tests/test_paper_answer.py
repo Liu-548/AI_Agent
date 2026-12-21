@@ -263,3 +263,8 @@ def test_chuyen_sau_viet_tu_moi_y_va_viet_lai_khi_qua_ngan(nguon, monkeypatch): 
     assert "Câu số liệu thứ A" in kq.report_md and "## Ý chỉ có ở một vài bài\n- Chỉ bài [4]" in kq.report_md
     ai2 = AIGia(nhom=[{"idea": "Chung", "support": ["E1", "E2", "E3"]}, {"idea": "Lẻ", "support": ["E4"]}])
     assert chay(ai2).status == "ok" and "Reported by 1 paper" not in ai2.prompts["answer"][0]  # bản thường giữ như cũ
+
+
+def test_cau_lan_chu_han_bi_xoa():
+    nhap = "### Trả lời\nCâu đúng có nguồn hẳn hoi [1]. Hệ thống làm giàu khí溶胶 rất mới [1].\n### Chưa rõ nguồn\n- Ý nền 背景 không có nguồn nào.\n"
+    assert pa.soi_tra_loi(nhap, [bc(1)]) == ("Câu đúng có nguồn hẳn hoi [1].", [], 2)

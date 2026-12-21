@@ -612,6 +612,8 @@ def _lich_su_cho_graph(
         else:
             context = previous_report_context(m["extras"]) if m is bao_cao else ""
             noi_dung = context or _rut_gon_tra_loi_cu(noi_dung)
+            if (m.get("extras") or {}).get("review_status") == "need_input":
+                noi_dung = "[CLARIFY] " + noi_dung  # supervisor biet luot nay la tra loi cau hoi lam ro
         ket_qua.append({"role": m["role"], "content": noi_dung})
     return ket_qua
 

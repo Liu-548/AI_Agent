@@ -265,6 +265,27 @@ chỉ so con số, không hiểu ý ("liên quan" viết thành "gây ra", 3% v�
 
 ---
 
+## Việc đã làm — 2026-12-21: gộp nhánh, đọc toàn văn, Chuyên sâu, hỏi làm rõ
+
+- Gộp `vision_tai_lieu` (Tiến, 1aa4691) và `feat/papers-supervisor` (Hoàng). Web giữ supervisor
+  `supervisor/papers.py` của Tiến (code quyết định thứ tự, ít lượt AI). Từ nhánh Hoàng lấy enum
+  trong `paper_contracts.py`, `history.py`, kiểm tra `APP_SCOPE`, tool/prompt ReAct cho CLI.
+- Đợt 2 (`paper_fulltext.py`): tải bản mở (arXiv, PMC, PLOS, PDF mở OpenAlex) qua `tai_url`, đọc
+  bằng `chu_tu_pdf` từng file một, chọn 3-6 đoạn ~1.200 ký tự theo từ khóa. Tối đa 20 s (Chuyên
+  sâu 45 s), lỗi thì lùi về abstract. Mỗi bài ghi "Đã đọc: ... toàn văn / chỉ abstract".
+- Nút "Chuyên sâu" trong phạm vi papers gọi `run_paper_review(..., "deep")`: 5 cụm từ khóa, 60 bài
+  chấm, 20 bài giữ, 4-6 ý, mỗi đoạn 300-450 từ, 6 bằng chứng mỗi bài, bảng "So sánh các nghiên cứu".
+- Hỏi làm rõ: câu quá rộng ("AI", "ung thư") thì hỏi một câu kèm 2-4 hướng. Lượt sau supervisor
+  ghép câu gốc với câu trả lời và không hỏi lại lần hai (`allow_clarify=False`).
+- Chạy thật (key Groq/Gemini/OpenAlex, mức Chuẩn, câu PM2.5): 12 bài, đủ luồng; lộ 2 lỗi đã sửa
+  (tiêu đề in đậm bị coi là câu chưa rõ nguồn, dòng trống bị đếm là câu). arXiv và Semantic
+  Scholar không phản hồi trong lượt đó; Gemini quá tải, model_pool tự đổi model.
+
+CHƯA đo: thời gian và độ dài báo cáo Chuyên sâu với AI thật; bộ 10 câu nghiệm thu; Đợt 3 (AI soi ý
+nghĩa câu) và Đợt 4 (hỏi tiếp trên bằng chứng đã lưu).
+
+---
+
 ## Ý tưởng chưa làm (để làm tiếp sau, thứ tự gợi ý)
 
 0. ~~Kiểm tra xem `supervisor` có bị đúng lỗi cắt-ngang-vì-reasoning y hệt

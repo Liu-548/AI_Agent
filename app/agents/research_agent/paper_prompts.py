@@ -12,8 +12,11 @@ Keys:
   important first. If the user gave only keywords, ask: what it is, the main approaches,
   how well it works, its limitations.
 - "biomedical": true for medicine, biology, health or pharmacology.
-- "clarify": empty, unless the request has no recognisable research topic; then one short
-  question in Vietnamese.
+- "clarify": empty in most cases. Ask ONE short Vietnamese question only when the request has
+  no recognisable research topic, or is so broad that the papers found would belong to
+  unrelated subfields (a bare field name such as "AI", "ung thư", "giáo dục"). Then offer
+  2-4 concrete directions in the question, e.g. "Bạn quan tâm hướng nào: A, B hay C?".
+  A topic with an object or an outcome ("PM2.5 và phổi trẻ em") is specific enough: no question.
 
 Rules:
 - If FIGURE data is given, build queries from its caption, concepts and highlights, so that

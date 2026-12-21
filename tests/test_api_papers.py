@@ -204,3 +204,43 @@ def test_chuyen_sau_chay_tim_bai_bao_ho_so_deep(client, monkeypatch):
     assert data["filename"] == "report.md" and data["papers"][0]["title"] == "CPI"
     saved = api.store.lay_tin_nhan(data["conversation_id"])[-1]["extras"]
     assert saved["papers"][0]["title"] == "CPI" and saved["markdown"] == "File\n" + REPORT
+
+
+@pytest.mark.parametrize("route", ["SEARCH", "SEARCH: ứng dụng AI trong chẩn đoán y tế"])
+def test_hoi_lam_ro_roi_tim_bang_cau_goc_ghep_cau_tra_loi(client, monkeypatch, route):
+    from unittest.mock import Mock
+
+    from langchain_core.messages import AIMessage
+
+    goi, routes = [], iter(["SEARCH", route])
+    llm = Mock()
+    llm.invoke.side_effect = lambda msgs: AIMessage(content=next(routes))
+
+    def search(q, mode=None, figures=(), pdf_path=None, **kw):
+        goi.append((q, kw))
+        if len(goi) == 1:
+            return PaperReview("need_input", message="Bạn quan tâm hướng nào: y tế, giáo dục hay tài chính?")
+        return review()
+
+    monkeypatch.setattr("app.core.llm.get_llm", lambda role: llm)
+    monkeypatch.setattr(papers, "run_paper_review", search)
+    r1 = client.post("/api/ask", data={"question": "AI", "user_id": "carol"}).json()
+    assert r1["review_status"] == "need_input" and "hướng nào" in r1["answer"]
+    cid = r1["conversation_id"]
+    assert api._lich_su_cho_graph(cid)[-1]["content"].startswith("[CLARIFY] Bạn quan tâm")
+    r2 = client.post("/api/ask", data={"question": "y tế", "user_id": "carol", "conversation_id": cid}).json()
+    assert r2["review_status"] == "ok"
+    q, kw = goi[1]
+    assert kw == {"allow_clarify": False}
+    assert q == ("AI. y tế" if route == "SEARCH" else "ứng dụng AI trong chẩn đoán y tế")
+    assert goi[0][1] == {}  # lượt đầu vẫn được hỏi làm rõ
+
+
+def test_khong_hoi_lai_lan_hai(monkeypatch):
+    from app.agents.research_agent import paper_review as pr
+    from tests.test_paper_review import AIGia
+
+    monkeypatch.setattr(pr, "search_papers", lambda *a, **kw: ([], {}))
+    ai = AIGia(clarify="Bạn quan tâm hướng nào?")
+    assert pr.run_paper_review("AI", "eco", model=ai).status == "need_input"
+    assert pr.run_paper_review("AI. y tế", "eco", model=ai, allow_clarify=False).status == "no_data"

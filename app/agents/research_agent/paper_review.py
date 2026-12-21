@@ -127,6 +127,7 @@ BaiDaCham = Tuple[PaperRecord, int, str]
 
 class ReviewState(TypedDict, total=False):
     question: str
+    allow_clarify: bool
     figures: Sequence[FigureFindings]
     pdf_path: Optional[str]
     nguon_vao: PaperInput
@@ -770,7 +771,8 @@ def build_paper_review(model=None, profile: ReviewProfile = REVIEW_PROFILES["sta
             vao.origin = {}
         ke_hoach = hoi_tu_khoa({**state, "nguon_vao": vao}) or {}
         hoi_lai = str(ke_hoach.get("clarify") or "").strip()
-        if hoi_lai and hoi_lai.lower() not in ("null", "none") and not vao.record:
+        # Người dùng vừa trả lời câu hỏi làm rõ thì không hỏi lại lần nữa.
+        if hoi_lai and hoi_lai.lower() not in ("null", "none") and not vao.record and state.get("allow_clarify", True):
             return {"nguon_vao": vao, "status": "need_input", "message": hoi_lai}
         cum = lam_sach_cum(ke_hoach.get("queries"), profile.queries)
         if cum and state["figures"] and not state["pdf_path"]:
@@ -1100,7 +1102,7 @@ def _local_comparison(question, figures, pdf_path, mode):
 
 
 def run_paper_review(question: str, mode: Optional[str] = None, figures: Sequence[FigureFindings] = (),
-                     pdf_path: Optional[str] = None, model=None) -> PaperReview:
+                     pdf_path: Optional[str] = None, model=None, allow_clarify: bool = True) -> PaperReview:
     """Điểm vào duy nhất. KHÔNG BAO GIỜ raise: mọi lỗi thành PaperReview(status="error")."""
     ten = mode if mode in REVIEW_PROFILES else "standard"
     try:
@@ -1120,7 +1122,7 @@ def run_paper_review(question: str, mode: Optional[str] = None, figures: Sequenc
         if figures and not pdf_path and analyze_only(question):
             return visual_report(question, figures, ten)
         state = build_paper_review(model, profile).invoke(
-            {"question": question, "figures": figures, "pdf_path": pdf_path})
+            {"question": question, "figures": figures, "pdf_path": pdf_path, "allow_clarify": allow_clarify})
         review = _thanh_review(state, profile)
         if review.status != "ok" and (figures or review.origin) and not review.report_md:
             review.report_md = "\n".join([*_render_origin(review.origin), *_render_tables(figures)]).strip()

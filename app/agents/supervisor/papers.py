@@ -115,6 +115,8 @@ def _supervise(state: MessagesState, config: RunnableConfig):
     review = result.artifact["paper_review"]
     if review.status != "ok":
         return finish(review.message)
+    if review.visual_only and review.origin:
+        return finish(review.origin["confidence"] + ".")
     if review.origin and not review.papers:
         return finish("Đã đối chiếu thông tin bài gốc.")
     return finish(f"Đã tìm thấy {len(review.papers)} bài báo phù hợp.")

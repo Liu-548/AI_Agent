@@ -188,30 +188,6 @@ def _curves(series):
             yield {**group, "style": group.get("other_style") or "nét phụ", "points": other}
 
 
-def describe_axes(series: list, axes: str = "") -> str:
-    labels = [axes] if axes else []
-    for group in series[:32]:
-        if not isinstance(group, dict):
-            continue
-        if axes:
-            # Nhãn chi tiết từng chuỗi đã có trong bảng, chỉ bổ sung các mốc trục.
-            ticks = group.get("y_ticks")
-            if not isinstance(ticks, list) or not ticks:
-                continue
-            parts = [cell(group.get(k)) for k in ("panel", "axis", "scale")]
-            parts.append(", ".join(cell(v) for v in ticks[:12] if cell(v)))
-        else:
-            panel, x, y, unit, scale, name = (
-                cell(group.get(k)) for k in ("panel", "x_axis", "axis", "unit", "scale", "name")
-            )
-            parts = [panel, name, f"Trục X ({x})" if x else "", f"Trục Y ({y})" if y else "",
-                     unit if unit not in y else "", scale]
-        label = " · ".join(dict.fromkeys(p for p in parts if p and p not in ("?", "unknown")))
-        if label and label not in labels:
-            labels.append(label)
-    return " / ".join(labels)[:1000]
-
-
 def chart_table(series: list, question: str = "") -> tuple[str, tuple, tuple, tuple]:
     """Giữ riêng từng chuỗi. Hai giá trị mâu thuẫn tại cùng mốc sẽ thành '?'."""
     rows = {}

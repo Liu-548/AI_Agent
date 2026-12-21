@@ -10,6 +10,8 @@ Use this schema. Replace all placeholders. Empty strings and lists for missing f
  "kind":"chart", "title":"", "caption":"", "axes":"",
  "series":[{"panel":"", "name":"", "x_axis":"", "axis":"", "unit":"", "scale":"linear",
             "color":"", "style":"", "other_style":"", "other_points":[], "y_ticks":[], "lower_edge_label":null, "upper_edge_label":null, "points":[["x","y","estimated"]]}],
+ "plot_type":"", "plot_axes":[{"panel":"","x_axis":"","axis":"","unit":"","scale":"","legend":[],"y_ticks":[],
+               "lower_edge_label":null,"upper_edge_label":null}],
  "bar_labels":[], "legend":[], "data_table":"", "highlights":[], "concepts":[], "keywords_en":[],
  "printed_reference":"", "paper_title":"", "authors":[], "year":null, "doi":"", "arxiv_id":"",
  "pmid":"", "abstract_excerpt":""
@@ -22,6 +24,22 @@ return only kind. Copy title and caption verbatim, preserve the original languag
 For EVERY plot (including line graphs, multiple panels or plots on pages):
 1. Fill axes FIRST with exact x and y labels, units, ticks, scale, legend and
    panel letters, separating left and right axes. Do not infer labels.
+   ALWAYS fill plot_axes separately for each Cartesian panel and y-axis, even when
+   using data_table instead of series. Include every printed y tick in order.
+   Use the printed x caption, do not replace categories with numbers.
+   For stacked areas use the boundary of each layer only if clearly identified.
+   For a composite figure read ALL panels even if one is a pie. The other chart
+   must have its own plot_axes entry with its printed legend in that object.
+   Never merge labels of unrelated panels. For any pie set plot_type="pie".
+   If a pie and an area chart appear together, use data_table for the pie and
+   plot_axes for the area chart, giving its X, Y, unit and series names.
+   Pie charts: copy labels and printed percentages to data_table without totals.
+   For tables with grouped columns flatten both header levels into ONE header
+   (e.g. group + Peak, group + Low, group + Peak to Low). Keep original numbers
+   even when inconsistent. Never calculate new rows, totals, or fix arithmetic.
+   Box plots: separate quartiles, whiskers and outliers. For heatmaps preserve row,
+   column and color scale. For scatter plots do not invent connecting curves.
+   For log scales give the printed positive ticks, never interpolate linearly.
 2. Return non-empty series for all readable curves and bars. One object per
    panel, curve, line style and axis. Inventory ALL panels and ALL legend entries
    first. Copy every legend label in legend. Include color and style in Vietnamese
@@ -76,7 +94,10 @@ For EVERY plot (including line graphs, multiple panels or plots on pages):
    images, at least half specific to these observations. Respect requests for
    fewer phrases. Include the specific landmark model or task if clearly visible.
    Use inferred terms only as search suggestions, never as printed evidence.
-7. In printed_reference copy only a visible bibliographic line or leave empty. Transcribe paper_title, authors, year, doi, arxiv_id, pmid, abstract_excerpt
+7. On a paper_page copy the exact printed line containing the identifier into
+   printed_reference or leave empty. A caption alone is paper_figure, NOT a page.
+   For a cropped figure or diagram leave all paper identity fields empty, even
+   if familiar. Do not treat a figure DOI ending in .g001 as an article DOI. Transcribe paper_title, authors, year, doi, arxiv_id, pmid, abstract_excerpt
    ONLY for the article itself. Use its heading, byline, publication date, margin
    identifiers and up to 25 consecutive abstract words. No references, plot
    titles, chart dates or guesses. Do not combine panel headings into a caption. A caption must be visibly printed as a caption. Copy article title into title for paper_page.

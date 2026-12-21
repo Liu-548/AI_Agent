@@ -419,6 +419,23 @@ def _render_assessment(info: dict) -> list[str]:
     return lines
 
 
+def _visual_evidence(check):
+    if check.get("status") == "matched":
+        page = int(check["page"])
+        fig = f" · Hình {check['figure']}" if check.get("figure") else ""
+        url = check.get("url")
+        label = f"Trang {page}{fig}"
+        link = f"[{label}]({_link_an_toan(url)}#page={page})" if url else label
+        return f"Khớp ảnh trong PDF · {link}. Hình có thể được sử dụng lại ở nơi khác."
+    if check.get("status") == "not_found":
+        return f"Chưa thấy vùng ảnh khớp trong {check['checked']} trang đã kiểm tra."
+    if check.get("status") == "busy":
+        return "Đang đối chiếu tài liệu khác. Vui lòng thử lại."
+    if check.get("status") == "insufficient":
+        return "Ảnh thiếu chi tiết để xác minh bằng so khớp trực quan."
+    return "Chưa đối chiếu được ảnh với PDF. Cần kiểm tra thủ công."
+
+
 def _render_origin(origin: dict) -> list[str]:
     if not origin:
         return []
@@ -427,6 +444,7 @@ def _render_origin(origin: dict) -> list[str]:
                "reference": "Nguồn bài báo"}[kind]
     messages = {
         "identifier": "Đã đối chiếu mã bài với bản ghi học thuật.",
+        "visual": "Tìm thấy hình tương ứng trong bản PDF của bài dưới đây.",
         "proceedings": "Đã tìm thấy bài trong mục lục chính thức của kỷ yếu.",
         "likely": "Bài dưới đây có khả năng khớp cao. Hãy đối chiếu bản gốc trước khi trích dẫn.",
         "ambiguous": "Chưa đủ bằng chứng để chọn bài gốc. Các ứng viên dưới đây cần được kiểm tra.",
@@ -434,6 +452,23 @@ def _render_origin(origin: dict) -> list[str]:
         "insufficient": "Chưa có đủ thông tin để nhận diện bài gốc.",
     }
     lines = ["", "## " + heading, messages[origin["status"]]]
+    if origin.get("confidence"):
+        lines += ["", "**Mức xác minh** · " + origin["confidence"]]
+    if "observed" in origin:
+        observed = origin["observed"]
+        lines += ["", "### Dữ liệu Vision đọc từ ảnh"]
+        for k, label in (("title", "Tiêu đề"), ("authors", "Tác giả"), ("year", "Năm"),
+                         ("caption", "Chú thích"), ("doi", "DOI"), ("arxiv", "arXiv"), ("pmid", "PMID")):
+            if observed.get(k):
+                lines.append(f"- {label} · {_chu_an_toan(str(observed[k]))}")
+        if not observed.get("doi"):
+            lines.append("- Chưa có bằng chứng về DOI trên ảnh.")
+        if origin["candidates"]:
+            lines += ["", "### Thông tin từ nguồn tra cứu"]
+        for check in origin.get("pdf_checks", []):
+            lines.append("- " + _visual_evidence(check))
+    for i, check in enumerate(origin.get("uploaded_checks", []), 1):
+        lines.append(f"- Ảnh {i} · " + _visual_evidence(check))
     if origin.get("unresolved_id"):
         lines.append("Chưa xác minh được mã đọc từ tài liệu.")
     for c in origin["candidates"]:
@@ -445,7 +480,9 @@ def _render_origin(origin: dict) -> list[str]:
         metadata = [v for v in [_chu_an_toan(c.get("venue")), *identifiers] if v]
         if metadata:
             lines.append(" · ".join(metadata))
-        lines.append("- Căn cứ đối chiếu gồm " + ", ".join(c["reasons"]) + ".")
+        lines.extend(["", "- Căn cứ đối chiếu gồm " + ", ".join(c["reasons"]) + "."])
+        if origin.get("visual_requested") or c.get("visual"):
+            lines.append("- " + _visual_evidence(c.get("visual", {})))
         if c["conflicts"]:
             lines.append("- Cần kiểm tra vì " + ", ".join(c["conflicts"]) + ".")
         if origin["status"] != "proceedings":
@@ -492,13 +529,20 @@ def _render_tables(figures, *, show_terms=True) -> list[str]:
             lines += ["", f"## Hình {index}"]
         if f.title:
             lines += ["", f"**{_chu_an_toan(f.title)}**"]
-        if f.axes:
-            lines += ["", _chu_an_toan(f.axes)]
+        axis_text = f.axes.removesuffix(" / ".join(f.axis_details)).removesuffix(" / ")
+        if axis_text:
+            lines += ["", _chu_an_toan(axis_text)]
+        if f.axis_details:
+            lines += ["", "### Trục và thang đo"]
+            lines.extend("- " + _chu_an_toan(msg) for msg in f.axis_details)
         if f.legend:
             lines += ["", "**Chú thích** · " + ", ".join(_chu_an_toan(s) for s in f.legend)]
         if (f.highlights or f.comparisons) and not f.data_table.startswith("| Mốc X | Số in"):
             lines += ["", "### Nhận xét từ các mốc đã đọc" if f.data_table else "### Nhận xét từ hình"]
             lines.extend("- " + _chu_an_toan(s) for s in (*f.highlights, *f.comparisons))
+        if f.checks:
+            lines += ["", "### Kiểm tra số liệu"]
+            lines.extend("- " + _chu_an_toan(s) for s in f.checks)
         if f.data_table:
             tables = (f.data_table, *f.extra_tables)
             lines += ["", "## Số liệu đọc từ hình"]
@@ -518,6 +562,11 @@ def _render_tables(figures, *, show_terms=True) -> list[str]:
         if f.keywords_en:
             lines += ["", "### Từ khóa tiếng Anh đề xuất"]
             lines.extend(f"- {_chu_an_toan(term)}" for term in f.keywords_en)
+    if len(figures) > 1:
+        from app.agents.vision_agent.validation import cross_checks
+        differences = cross_checks(figures)
+        if differences:
+            lines += ["", "### Đối chiếu giữa các hình", *("- " + _chu_an_toan(s) for s in differences)]
     return lines
 
 
@@ -674,6 +723,17 @@ def build_paper_review(model=None, profile: ReviewProfile = REVIEW_PROFILES["sta
         ) else "related"
         if intent != "related":
             resolve_origin(vao)
+        if intent != "related" and state["figures"]:
+            from .visual_match import compare_pdf, verify_image
+            if state["pdf_path"]:
+                data = Path(state["pdf_path"]).read_bytes()
+                vao.origin["uploaded_checks"] = [compare_pdf(f.image_path, data, f.caption)
+                                                 for f in state["figures"] if f.image_path]
+            elif vao.record and vao.origin.get("input") == "reference" and state["figures"][0].image_path:
+                vao.origin["visual_requested"] = True
+                vao.origin["candidates"][0]["visual"] = verify_image(state["figures"][0], vao.record)
+        from .paper_identity import label_origin
+        label_origin(vao.origin)
         if intent == "origin":
             return {"nguon_vao": vao, "topic": "Nhận diện bài gốc", "status": "ok" if vao.record else "need_input",
                     "report_md": "\n".join(_render_origin(vao.origin)).strip(),
@@ -962,6 +1022,33 @@ def _thanh_review(state: ReviewState, profile: ReviewProfile) -> PaperReview:
                        **{k: state[k] for k in chung if k in state})
 
 
+def _local_comparison(question, figures, pdf_path, mode):
+    """Đối chiếu cả PDF dạng quét khi người dùng chỉ muốn tìm vị trí hình."""
+    from .paper_identity import normalized
+    from .visual_match import compare_pdf
+
+    q = normalized(question)
+    if search_intent(question) != "related" or re.search(r"\b(lien quan|tim bai|tim nguon|nghien cuu|related)\b", q):
+        return None
+    if not re.search(r"\b(?:(?:doi chieu|so khop|tim|kiem tra) (?:cac )?(?:anh|hinh|bieu do|so do)"
+                     r".{0,55}\bpdf|(?:anh|hinh|bieu do|so do).{0,40}(?:trang nao|trong (?:file )?pdf))\b", q):
+        return None
+    pdf = Path(pdf_path).read_bytes()
+    checks = [compare_pdf(f.image_path, pdf, f.caption) if f.image_path else {"status":"unavailable"}
+              for f in figures]
+    found = sum(c["status"] == "matched" for c in checks)
+    origin = dict(status="file_match" if found else "file_unconfirmed", input="pdf",
+                  confidence=f"Khớp {found}/{len(checks)} ảnh trong PDF", uploaded_checks=checks, candidates=[])
+    lines = ["## Đối chiếu ảnh với PDF đính kèm", ""]
+    lines.extend(f"- Ảnh {i} · " + _visual_evidence(c) for i, c in enumerate(checks, 1))
+    lines.extend(["", "Đối chiếu tối đa 12 trang ưu tiên trong 60 trang đầu. "
+                  "Nếu chưa khớp, hãy thử ảnh có chú thích hoặc số hình."])
+    review = PaperReview("ok", mode=mode, report_md="\n".join(lines), origin=origin, visual_only=True,
+                         filename="doi-chieu-anh-pdf.md")
+    review.markdown = render_file(review, question, datetime.now())
+    return review
+
+
 def run_paper_review(question: str, mode: Optional[str] = None, figures: Sequence[FigureFindings] = (),
                      pdf_path: Optional[str] = None, model=None) -> PaperReview:
     """Điểm vào duy nhất. KHÔNG BAO GIỜ raise: mọi lỗi thành PaperReview(status="error")."""
@@ -976,6 +1063,10 @@ def run_paper_review(question: str, mode: Optional[str] = None, figures: Sequenc
         figures = [f for f in figures or () if f.kind != "not_scientific"]
         if not (question or figures or pdf_path):
             return PaperReview(status="need_input", message=TB_THIEU_YEU_CAU, mode=ten)
+        if figures and pdf_path:
+            local = _local_comparison(question, figures, pdf_path, ten)
+            if local:
+                return local
         if figures and not pdf_path and analyze_only(question):
             return visual_report(question, figures, ten)
         state = build_paper_review(model, profile).invoke(
@@ -983,7 +1074,7 @@ def run_paper_review(question: str, mode: Optional[str] = None, figures: Sequenc
         review = _thanh_review(state, profile)
         if review.status != "ok" and (figures or review.origin) and not review.report_md:
             review.report_md = "\n".join([*_render_origin(review.origin), *_render_tables(figures)]).strip()
-            if review.origin.get("status") in ("identifier", "likely", "proceedings") and review.status == "no_data":
+            if review.origin.get("status") in ("identifier", "likely", "proceedings", "visual") and review.status == "no_data":
                 review.message = "Chưa tìm được bài liên quan khác."
         if review.report_md:
             ngay = datetime.now()

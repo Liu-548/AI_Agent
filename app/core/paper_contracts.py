@@ -32,6 +32,11 @@ class FigureFindings:
     extra_tables: Tuple[str, ...] = ()
     legend: Tuple[str, ...] = ()
     comparisons: Tuple[str, ...] = ()
+    image_path: str = field(default="", repr=False, compare=False)  # nội bộ, không đưa vào báo cáo
+    reference_line: str = ""
+    id_hint: str = ""  # mã do mô hình đề xuất, không phải bằng chứng
+    checks: Tuple[str, ...] = ()
+    axis_details: Tuple[str, ...] = ()
 
 
 @dataclass

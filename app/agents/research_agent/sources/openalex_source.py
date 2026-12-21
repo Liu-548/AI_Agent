@@ -19,7 +19,7 @@ NGUON = "openalex"
 URL = "https://api.openalex.org/works"
 CHON_TRUONG = (
     "id,doi,display_name,publication_year,publication_date,authorships,"
-    "primary_location,cited_by_count,abstract_inverted_index,ids,is_retracted,type"
+    "primary_location,best_oa_location,cited_by_count,abstract_inverted_index,ids,is_retracted,type"
 )
 _ARXIV_RE = re.compile(r"arxiv\.org/abs/([^\s?#]+)", re.IGNORECASE)
 
@@ -56,16 +56,16 @@ def parse_work(w: dict, rank: int = 0) -> PaperRecord:
         title=" ".join((w.get("display_name") or "").split()),
         year=w.get("publication_year"),
         published=w.get("publication_date"),
-        authors=[
-            (a.get("author") or {}).get("display_name", "")
-            for a in (w.get("authorships") or [])
-            if (a.get("author") or {}).get("display_name")
-        ],
+        # Tên trên ấn phẩm có thể khác tên hiện tại trong hồ sơ OpenAlex.
+        authors=[name for a in (w.get("authorships") or [])
+                 if (name := (a.get("raw_author_name") or "").strip()
+                     or (a.get("author") or {}).get("display_name"))],
         venue=((vi_tri_chinh.get("source") or {}).get("display_name")),
         abstract=dung_lai_abstract(w.get("abstract_inverted_index")) or None,
         citations=w.get("cited_by_count"),
         ids=ids,
         url=(f"https://doi.org/{doi}" if doi else vi_tri_chinh.get("landing_page_url")),
+        open_pdf_url=(w.get("best_oa_location") or {}).get("pdf_url") or "",
         found_in=[NGUON],
         rank=rank,
         retracted=w.get("is_retracted") is True,

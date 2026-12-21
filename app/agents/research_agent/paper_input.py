@@ -173,11 +173,11 @@ def doc_dau_vao(question: str, pdf_path: Optional[str] = None, figures: Iterable
             return PaperInput(need_input=HOI_LAI_MA)
         return PaperInput(note=GHI_CHU_KHONG_TRA_DUOC)
     # Một bài gốc cho mỗi yêu cầu. Chọn ảnh có thông tin rõ nhất, không ghép hai ảnh khác bài.
-    f = max(figures, key=lambda x: (bool(x.doi or x.pmid or x.arxiv_id), bool(heading(x)),
+    f = max(figures, key=lambda x: (bool((x.doi and not x.id_hint) or x.pmid or x.arxiv_id), bool(heading(x)),
                                      bool(x.authors), len(x.abstract_excerpt), len(x.caption)), default=None)
     origin = {}
     if f:
-        r, origin = identify(f, tra_ma, nhan_ma)
+        r, origin = identify(f, tra_ma, nhan_ma, check_pdf=search_intent(question) != "related")
         if r:
             return PaperInput(record=r, title=r.title, origin=origin)
     url = tien_ich_ai.tim_url(question)
@@ -199,8 +199,16 @@ def search_intent(question: str) -> str:
     q = re.sub(negative + r"(?:(?:cac|nhung) )?(?:bai bao |bai |nghien cuu )?(?:lien quan|tuong tu)\b", "", q)
     q = re.sub(negative + r"(?:nguon(?: goc)?|bai (?:bao )?goc)\b", "", q)
     item = r"(?:bai(?: bao| viet| nghien cuu)?|file|pdf|tai lieu|anh|hinh|bieu do|nghien cuu)"
+    image = r"(?:hinh anh|anh|hinh|bieu do|so do)(?: nay| tren| do| dinh kem)?"
+    sent = r"(?:(?:toi|minh|em) )?(?:vua |da )?(?:gui|tai len|dinh kem)"
     source = re.search(
         r"\b(?:bai (?:bao )?goc|ban goc|link goc|nguon goc|nguon xuat ban|"
+        rf"(?:nguon|link|doi) (?:cua )?(?:bai(?: bao| viet)? )?(?:ma |tu |trong |theo |dua tren |dua vao )?{image} (?:ma )?{sent}|"
+        rf"(?:nguon|link|doi) (?:cua )?bai(?: bao| viet)? (?:tu|trong|theo|dua tren|dua vao) {image}|"
+        rf"{image} (?:duoc )?(?:(?:lay|trich) tu|nam trong|thuoc|co trong|xuat hien trong|trong) bai (?:bao )?nao|"
+        rf"bai bao(?: nao)? (?:co|co chua|chua|su dung|dang) {image}|"
+        rf"tim(?: kiem)? bai bao(?: khoa hoc)? (?:tu|bang|dua vao|dua tren) {image}|"
+        rf"nguon (?:cua )?hinh anh(?: nay| tren| do|$)|"
         rf"(?:nguon|link|doi) (?:cua |cho )?{item}(?: nay| tren| do| trong pdf|$)|"
         r"(?:tim|tra|truy|kiem tra|xac minh|cho|xin|xem) (?:giup (?:toi|minh) )?nguon(?:$| tu (?:file|pdf|anh|hinh))|"
         rf"{item} nay (?:co |duoc )?(?:nguon|lay tu|tu dau|dang o dau|xuat ban o dau)|"

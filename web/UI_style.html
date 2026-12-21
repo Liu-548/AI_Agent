@@ -1159,9 +1159,9 @@ let urlChipCu = [];
         <input type="file" id="file-input" accept="image/png,image/jpeg,image/webp,image/bmp,application/pdf,.pdf" multiple hidden>
         <textarea id="question" rows="1" placeholder="Từ khóa, câu hỏi, DOI hoặc đề cương…"></textarea>
         <select id="research-mode" class="mode-select" aria-label="Chế độ tra cứu" title="Chế độ tra cứu của Research Agent">
-          <option value="eco">Tiết kiệm</option>
-          <option value="standard">Chuẩn</option>
-          <option value="full">Đầy đủ</option>
+          <option value="eco">Eco</option>
+          <option value="standard">Standard</option>
+          <option value="full">Extra</option>
         </select>
         <button type="button" id="btn-sau" class="mode-select" aria-pressed="false" title="Tìm kiếm chuyên sâu: tách câu hỏi con, tra nhiều nguồn, xuất báo cáo .md (tốn nhiều lượt model hơn)">Chuyên sâu</button>
         <button type="submit" class="send" id="btn-send" disabled title="Gửi" aria-label="Gửi">
@@ -1307,7 +1307,7 @@ const TOPIC_LABEL = {
   code_agent: "Lập trình", travel_agent: "Du lịch", culture_agent: "Văn hoá",
   weather_agent: "Thời tiết", economy_agent: "Kinh tế", geo_agent: "Địa lý", dictionary_agent: "Từ điển",
 };
-const MODE_LABEL = { eco: "Tiết kiệm", standard: "Chuẩn", full: "Đầy đủ", deep: "Chuyên sâu" };
+const MODE_LABEL = { eco: "Eco", standard: "Standard", full: "Extra", deep: "Chuyên sâu" };
 
 const LS_TOKEN = "vaai_token";
 

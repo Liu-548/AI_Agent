@@ -36,6 +36,7 @@ from app.agents.research_agent.paper_answer import (
     gom_y,
     khoi_y_chung,
     lay_bang_chung,
+    so_bai,
     liet_ke_y_chung,
     liet_ke_y_rieng,
     so_cau,
@@ -53,6 +54,7 @@ from app.agents.research_agent.paper_prompts import (
     PLAN_PROMPT,
     REFINE_BLOCK,
     REWRITE_BLOCK,
+    SHORT_BLOCK,
     SUMMARY_PROMPT,
 )
 from app.agents.research_agent.paper_tools import NGUON_PAPER, TRAN_GIAY_MOT_NGUON, _tim_nguon_co_tran, screen_publishers
@@ -98,6 +100,7 @@ DIEM_GIU = 2
 DU_BAI = 3                    # dưới ngần này thì tìm lại
 BAI_MOI_LUOT_CHAM = 24
 BAI_MOI_LUOT_DOC = 6
+CHU_TOI_THIEU_MOI_Y = 150      # Chuyên sâu: bản trả lời ngắn hơn ngần này chữ mỗi ý thì viết lại
 BAI_MOI_LUOT_DOC_TOAN_VAN = 3  # mỗi bài kèm vài đoạn toàn văn thì prompt dài gấp mấy lần
 KY_TU_YEU_CAU = 4_000         # đề cương dài: đủ để hiểu chủ đề, không nuốt hết prompt
 KY_TU_TONG_HOP = 18_000
@@ -649,8 +652,8 @@ def bang_so_sanh(papers: Sequence[ReviewPaper]) -> str:
     for p in papers:
         if p.goal in (KHONG_ABSTRACT, CHUA_TOM_TAT):
             continue
-        dong.append(f"| [{p.number}] | {p.year or 'không rõ'} | {_chu_an_toan(cat_gon(p.method, 220))} | "
-                    f"{_chu_an_toan(cat_gon(p.result, 260))} | {'toàn văn' if p.full_text else 'abstract'} |")
+        dong.append(f"| [{p.number}] | {p.year or 'không rõ'} | {_chu_an_toan(cat_gon(p.method, 120))} | "
+                    f"{_chu_an_toan(cat_gon(p.result, 160))} | {'toàn văn' if p.full_text else 'abstract'} |")
     return "\n".join(dong)
 
 
@@ -960,35 +963,47 @@ def build_paper_review(model=None, profile: ReviewProfile = REVIEW_PROFILES["sta
         return {"nhom_y": gom_y(raw, bc)}
 
     def viet(state: ReviewState, chung: List[NhomY]) -> Tuple[str, List[str], int]:
-        """Đoạn trả lời đã soi. Còn dưới 3 câu thì viết lại một lần, rồi trả ""."""
+        """Đoạn trả lời đã soi. Bị xóa còn dưới 3 câu, hoặc (Chuyên sâu) quá ngắn, thì viết lại một
+        lần; giữ bản dài hơn trong các bản hợp lệ. Không bản nào hợp lệ thì trả ""."""
         khung = {"request": _yeu_cau(state), "questions": _danh_so(state["cau_hoi_con"]),
                  "words": "300-450" if profile.deep else "150-220"}
         tran = KY_TU_TONG_HOP - len(ANSWER_PROMPT.format(ideas="", **khung)) - len(REWRITE_BLOCK)
         prompt = ANSWER_PROMPT.format(ideas=khoi_y_chung(chung, state["cau_hoi_con"], tran), **khung)
-        xoa = 0
-        for duoi in ("", REWRITE_BLOCK):
+        toi_thieu = CHU_TOI_THIEU_MOI_Y * len(state["cau_hoi_con"]) if profile.deep else 0
+        tot, xoa, duoi = ("", [], 0), 0, ""
+        for _ in range(2):
             try:
                 nhap = message_text(client("research_topic").invoke(prompt + duoi).content)
             except Exception as exc:
                 log.warning("paper_review: bước trả lời lỗi (%s)", type(exc).__name__)
+                duoi = REWRITE_BLOCK
                 continue
-            doan, chua_ro, xoa = soi_tra_loi(nhap, state["bang_chung"])
-            if so_cau(doan) >= CAU_TOI_THIEU:
-                return doan, chua_ro, xoa
-        return "", [], xoa
+            kq = soi_tra_loi(nhap, state["bang_chung"])
+            xoa = kq[2]
+            if so_cau(kq[0]) >= CAU_TOI_THIEU and len(kq[0].split()) > len(tot[0].split()):
+                tot = kq
+            if tot[0] and len(tot[0].split()) >= toi_thieu:
+                break
+            duoi = SHORT_BLOCK if tot[0] else REWRITE_BLOCK
+        return tot if tot[0] else ("", [], xoa)
 
     def answer(state: ReviewState) -> dict:
         bc, notes = state["bang_chung"], list(state["notes"])
         chung, rieng = chia_y(state["nhom_y"])
+        # Chuyên sâu: AI viết từ mọi ý (ý ít bài phải ghi rõ số bài); bản thường chỉ ý chung.
+        y_viet = chung + rieng if profile.deep else chung
         chua_ro, xoa = [], 0
         if not bc:
             doan = KHONG_BANG_CHUNG
-        elif chung:
-            doan, chua_ro, xoa = viet(state, chung)
+        elif y_viet:
+            doan, chua_ro, xoa = viet(state, y_viet)
             if not doan:
-                doan = liet_ke_y_chung(chung)
+                doan = liet_ke_y_chung(y_viet)
                 notes.append(CHUA_VIET_DUOC)
             doan = them_y_trai(doan, chung)
+            if profile.deep:  # ý lẻ đã được dẫn trong bài trả lời thì không liệt kê lại
+                da_dan = {int(x) for x in _NUM_RE.findall(doan)}
+                rieng = [n for n in rieng if not set(so_bai(n.ung_ho)) <= da_dan]
         else:
             doan = CHI_MOT_BAI if len(state["papers"]) == 1 else CHUA_CO_DIEM_CHUNG
         phan = ["## Trả lời", doan]

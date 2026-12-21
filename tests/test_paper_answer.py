@@ -244,3 +244,22 @@ def test_bang_chung_lay_tu_toan_van_va_che_do_sau(nguon, monkeypatch):  # noqa: 
     assert len(ai.prompts["summary"][0].split("PAPERS:\n")[1].split("\n\n[")) == 3  # có toàn văn: 3 bài một lượt
     kq2 = chay(AIGia())
     assert "So sánh các nghiên cứu" not in kq2.report_md and "Tóm tắt dựa trên abstract" in kq2.markdown
+
+
+def test_chuyen_sau_viet_tu_moi_y_va_viet_lai_khi_qua_ngan(nguon, monkeypatch):  # noqa: F811
+    from app.agents.research_agent import paper_fulltext as ft
+
+    nguon(arxiv=[bai(i) for i in range(1, 6)])
+    monkeypatch.setattr(ft, "doc_toan_van", lambda *a: {})
+    ngan = "### Trả lời\nA tăng [1][2][3]. B giảm [4]. C khác [1].\n"
+    dai = "### Trả lời\n" + " ".join(f"Câu số liệu thứ {chr(65 + i)} vẫn rất dài và đủ ý [1][2][3]." for i in range(3)) * 30
+    ai = AIGia(sub_questions=["a", "b"], nhom=[{"idea": "Chung", "support": ["E1", "E2", "E3"]},
+                                              {"idea": "Lẻ của bốn", "support": ["E4"]}, {"idea": "Lẻ của năm", "support": ["E5"]}])
+    lan = iter([ngan, dai])
+    ai._answer = lambda _: next(lan)
+    kq = chay(ai, mode="deep")
+    assert len(ai.prompts["answer"]) == 2 and "far too short" in ai.prompts["answer"][1]
+    assert "Reported by 1 paper(s): [4]" in ai.prompts["answer"][0]
+    assert "Câu số liệu thứ A" in kq.report_md and "## Ý chỉ có ở một vài bài\n- Chỉ bài [4]" in kq.report_md
+    ai2 = AIGia(nhom=[{"idea": "Chung", "support": ["E1", "E2", "E3"]}, {"idea": "Lẻ", "support": ["E4"]}])
+    assert chay(ai2).status == "ok" and "Reported by 1 paper" not in ai2.prompts["answer"][0]  # bản thường giữ như cũ

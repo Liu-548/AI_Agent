@@ -134,6 +134,7 @@ RULES
 - Copy figures exactly as the quotes give them, with units and what they are compared to.
   Never convert, add up, average or estimate.
 - To say how many papers agree, use the count given with the idea. Never write "nhiều nghiên cứu".
+- An idea reported by only 1-2 papers must say so ("một bài ghi nhận...", "hai bài cho thấy...").
 - Every CONTRARY quote must appear in "Trả lời" with its number.
 - Say what the papers report ("ba bài thấy..."), never that something is proven, and do not
   turn an association into a cause.
@@ -156,6 +157,13 @@ REWRITE_BLOCK = """
 
 Your previous draft was rejected: most sentences had no [n], or had figures that are not in the
 quotes of the paper they cite. Write it again and follow the RULES strictly."""
+
+# Nối vào sau ANSWER_PROMPT khi bản Chuyên sâu quá ngắn.
+SHORT_BLOCK = """
+
+Your previous draft was far too short for an in-depth report. Write it again: reach the word
+count asked for each QUESTION by using every relevant IDEA and quote, explaining methods,
+populations and how the results compare. Keep every RULE."""
 
 # Bước riêng khi có hình: nối từng điểm trên hình với bài giải thích được nó.
 FIGURE_PROMPT = """Match each figure observation to the papers that explain it.

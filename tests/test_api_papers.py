@@ -189,3 +189,18 @@ def test_analyze_image_without_search(client, monkeypatch, url):
     assert "0 bài" not in d["answer"] and d["filename"].endswith(".md")
     saved = api.store.lay_tin_nhan(d["conversation_id"])[-1]["extras"]
     assert saved["markdown"] == d["markdown"] and saved["visual_only"]
+
+
+def test_chuyen_sau_chay_tim_bai_bao_ho_so_deep(client, monkeypatch):
+    from app.agents.research_agent import deep_research, paper_review
+
+    goi = []
+    monkeypatch.setattr(paper_review, "run_paper_review", lambda q, mode: goi.append((q, mode)) or review())
+    monkeypatch.setattr(deep_research, "run_deep_research", lambda *a: pytest.fail("agent chủ đề cũ"))
+    r = client.post("/api/deep_research", data={"question": "PM2.5 và phổi trẻ em", "user_id": "bob"})
+    assert r.status_code == 200, r.text
+    data = r.json()
+    assert goi == [("PM2.5 và phổi trẻ em", "deep")] and data["deep"] and data["answer"] == REPORT
+    assert data["filename"] == "report.md" and data["papers"][0]["title"] == "CPI"
+    saved = api.store.lay_tin_nhan(data["conversation_id"])[-1]["extras"]
+    assert saved["papers"][0]["title"] == "CPI" and saved["markdown"] == "File\n" + REPORT

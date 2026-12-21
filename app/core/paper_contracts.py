@@ -82,6 +82,7 @@ class ReviewPaper:
     result: str = ""
     relation: str = ""
     credibility: dict = field(default_factory=dict)
+    full_text: bool = False             # True = đã đọc đoạn trong toàn văn bản mở, không chỉ abstract
 
 
 @dataclass

@@ -129,8 +129,8 @@ def cau_chua(trich: str, van_ban: str) -> str:
     return ""
 
 
-def lay_bang_chung(raw, bai: int, abstract: str, so_hoi: int) -> List[BangChung]:
-    """Phần "evidence" AI trả cho một bài -> bằng chứng đã đối chiếu với abstract của đúng bài đó."""
+def lay_bang_chung(raw, bai: int, abstract: str, so_hoi: int, toi_da: int = BANG_CHUNG_MOI_BAI) -> List[BangChung]:
+    """Phần "evidence" AI trả cho một bài -> bằng chứng đã đối chiếu với văn bản đã đọc của đúng bài đó."""
     ket: List[BangChung] = []
     for d in raw if isinstance(raw, list) else []:
         if not isinstance(d, dict):
@@ -144,7 +144,7 @@ def lay_bang_chung(raw, bai: int, abstract: str, so_hoi: int) -> List[BangChung]
             y = trich  # ý của AI có số lạ: thà hiện câu gốc còn hơn mất bằng chứng
         hoi = d.get("q")
         ket.append(BangChung(bai, trich, y, hoi if type(hoi) is int and 1 <= hoi <= so_hoi else 0))
-    return ket[:BANG_CHUNG_MOI_BAI]
+    return ket[:toi_da]
 
 
 # --------------------------------------------------------------------------- #
@@ -210,6 +210,8 @@ _NGUON_NGOAI_RE = re.compile(r"https?://|www\.|\b10\.\d{4,9}/|\b(?:doi|pmid|arxi
 _DAU_DONG_RE = re.compile(r"^\s*(?:[-*+]|\d+[.)])\s+")
 _MUC_CHUA_RO_RE = re.compile(r"^\s*(?:#+|\*\*)\s*chưa rõ nguồn.*$", re.I | re.M)
 _MUC_TRA_LOI_RE = re.compile(r"^\s*(?:#+|\*\*)\s*trả lời.*$", re.I | re.M)
+# Tiêu đề từng ý AI tự đặt: "### Mức độ" hoặc cả dòng in đậm "**Mức độ**".
+_TIEU_DE_RE = re.compile(r"^\s*(?:#{1,6}\s+(.+?)|\*\*([^*]+)\*\*:?)\s*$")
 # "năm" cố ý không có: "năm nghiên cứu" còn nghĩa là năm làm nghiên cứu.
 _SO_CHU_VIET = dict(hai=2, ba=3, bốn=4, sáu=6, bảy=7, tám=8, chín=9, mười=10)
 _DEM_BAI_RE = re.compile(rf"\b(\d{{1,3}}|{'|'.join(_SO_CHU_VIET)})\s+(?:bài|nghiên cứu)\b", re.I)
@@ -226,7 +228,7 @@ def _tach_so_gop(m: "re.Match") -> str:
 
 
 def _cac_cau(dong: str) -> List[str]:
-    return [c.replace(_CHAN, "") for c in tach_cau(_CHAN + _DAU_DONG_RE.sub("", dong.strip()))]
+    return [c for c in (x.replace(_CHAN, "").strip() for x in tach_cau(_CHAN + _DAU_DONG_RE.sub("", dong.strip()))) if c]
 
 
 def cau_co_can_cu(cau: str, so_theo_bai: Dict[int, Set]) -> bool:
@@ -264,8 +266,11 @@ def soi_tra_loi(nhap: str, bang_chung: Sequence[BangChung]) -> Tuple[str, List[s
     for b in bang_chung:
         so_theo_bai.setdefault(b.bai, set()).update(_so_cua_nguon(b.trich))
 
-    doan, chua_ro, xoa = [], [], 0
+    doan, chua_ro, xoa, tieu_de = [], [], 0, ""
     for dong in than.splitlines():
+        if m := _TIEU_DE_RE.match(dong):
+            tieu_de = _cham(m.group(1) or m.group(2))[:-1].rstrip(":")
+            continue
         if dong.lstrip().startswith("#"):
             continue
         giu = []
@@ -277,9 +282,13 @@ def soi_tra_loi(nhap: str, bang_chung: Sequence[BangChung]) -> Tuple[str, List[s
             else:
                 giu.append(c)
         if giu:
-            doan.append(" ".join(giu))
+            # Tiêu đề chỉ giữ khi dưới nó còn câu có nguồn.
+            doan += [f"### {tieu_de}"] if tieu_de else []
+            doan.append(re.sub(r"\]\s+([.,;:])", r"]\1", " ".join(giu)))
+            tieu_de = ""
     for dong in "".join(duoi).splitlines():
-        chua_ro += _cac_cau(dong)
+        if not _TIEU_DE_RE.match(dong):
+            chua_ro += _cac_cau(dong)
 
     sach = []
     for c in chua_ro:
@@ -293,7 +302,7 @@ def soi_tra_loi(nhap: str, bang_chung: Sequence[BangChung]) -> Tuple[str, List[s
 
 
 def so_cau(doan: str) -> int:
-    return sum(len(_cac_cau(d)) for d in doan.splitlines())
+    return sum(len(_cac_cau(d)) for d in doan.splitlines() if not d.startswith("#"))
 
 
 # --------------------------------------------------------------------------- #

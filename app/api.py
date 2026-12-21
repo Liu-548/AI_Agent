@@ -1151,6 +1151,37 @@ def ask_research(
         raise HTTPException(status_code=502, detail=_loi_ro_rang(exc)) from exc
 
 
+def _deep_research_cu(question: str, che_do: str) -> dict:
+    """APP_SCOPE=all: chuyen sau kieu cu, goi cac agent chu de (tin tuc, hoc thuat...)."""
+    from app.agents.research_agent.deep_research import run_deep_research
+
+    try:
+        kq = run_deep_research(question, che_do or None)
+    except Exception as exc:  # noqa: BLE001
+        raise HTTPException(status_code=502, detail=_loi_ro_rang(exc)) from exc
+    response = {
+        "answer": kq["report"],
+        "agents_used": ["research_agent"],
+        "markdown": kq["markdown"],
+        "filename": kq["filename"],
+        "sub_questions": kq["sub_questions"],
+        "research_mode": kq["mode"],
+        "grounding": kq["grounding"],
+        "deep": True,
+    }
+    # Giong che do thuong: agent chu de nao da chay + ma tin gn-... -> link bai bao.
+    if kq.get("trace"):
+        response["research_trace"] = kq["trace"]
+    links = {
+        ma: {"url": url, "title": title, "source": source, "date": date}
+        for ma, title, source, date, url in TIN_RE.findall(kq.get("evidence") or "")
+        if ma in (kq["report"] or "")
+    }
+    if links:
+        response["link_map"] = links
+    return response
+
+
 @app.post("/api/deep_research")
 def deep_research(
     question: str = Form(..., description="Cau hoi can tim hieu sau, vd 'rotary positional encoding'"),
@@ -1179,32 +1210,16 @@ def deep_research(
     if uid and conversation_id:
         # Kiem tra quyen TRUOC khi ton 1-2 phut chay bao cao.
         hoi_thoai = _bat_buoc_co_hoi_thoai(conversation_id, uid)
-    from app.agents.research_agent.deep_research import run_deep_research
+    if settings.app_scope_hop_le() == "papers":
+        # Pham vi bai bao: Chuyen sau = luong tim bai bao voi ho so "deep" (doc toan van,
+        # nhieu y, bang so sanh), khong goi cac agent chu de nhu tin tuc / thoi tiet.
+        from app.agents.research_agent.paper_review import run_paper_review
 
-    try:
-        kq = run_deep_research(question.strip(), che_do or None)
-    except Exception as exc:  # noqa: BLE001
-        raise HTTPException(status_code=502, detail=_loi_ro_rang(exc)) from exc
-    response = {
-        "answer": kq["report"],
-        "agents_used": ["research_agent"],
-        "markdown": kq["markdown"],
-        "filename": kq["filename"],
-        "sub_questions": kq["sub_questions"],
-        "research_mode": kq["mode"],
-        "grounding": kq["grounding"],
-        "deep": True,
-    }
-    # Giong che do thuong: agent chu de nao da chay + ma tin gn-... -> link bai bao.
-    if kq.get("trace"):
-        response["research_trace"] = kq["trace"]
-    links = {
-        ma: {"url": url, "title": title, "source": source, "date": date}
-        for ma, title, source, date, url in TIN_RE.findall(kq.get("evidence") or "")
-        if ma in (kq["report"] or "")
-    }
-    if links:
-        response["link_map"] = links
+        review = run_paper_review(question.strip(), "deep")
+        response = report_response([(None, None, {"paper_review": review})], "", "deep")
+        response.update(agents_used=["research_agent"], deep=True)
+    else:
+        response = _deep_research_cu(question.strip(), che_do)
 
     ma_luot = (request_id or "").strip()[:80]
     if ma_luot and ma_luot in _LUOT_DA_HUY:

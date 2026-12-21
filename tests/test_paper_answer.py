@@ -124,6 +124,14 @@ def test_doan_mau_da_duyet_di_qua_nguyen_ven():
     assert pa.soi_tra_loi("### Trả lời\n" + mau, ds) == (mau, [], 0)
 
 
+def test_tieu_de_tung_y_duoc_giu_khong_thanh_cau_chua_ro_nguon():
+    nhap = ("### Trả lời\n**PM2.5 là gì và nguồn gốc**\nĐoạn một có nguồn [1] .\n#### Mức độ\nĐoạn hai [2].\n"
+            "**Ý không còn câu nào**\nCâu bịa có số 99% [1].\n### Chưa rõ nguồn\n**Tiêu đề lạc ở đây nữa**\n")
+    doan, chua_ro, xoa = pa.soi_tra_loi(nhap, [bc(1), bc(2)])
+    assert doan == "### PM2.5 là gì và nguồn gốc\n\nĐoạn một có nguồn [1].\n\n### Mức độ\n\nĐoạn hai [2]."
+    assert chua_ro == [] and xoa == 1 and pa.so_cau(doan) == 2
+
+
 # --- Cả luồng ------------------------------------------------------------------ #
 def test_thu_tu_bao_cao_va_y_chua_tra_loi(nguon):  # noqa: F811
     nguon(arxiv=[bai(i) for i in range(1, 5)])
@@ -189,3 +197,50 @@ def test_ban_nhap_hong_thi_viet_lai_mot_lan_roi_liet_ke_y(nguon, nhap):  # noqa:
     assert kq.status == "ok" and len(ai.prompts["answer"]) == 2 and "draft was rejected" in ai.prompts["answer"][1]
     assert ("## Trả lời\n- Đều tăng [1][2][3].\n\nTuy vậy, bài [4] cho kết quả khác: Ý của Paper number 4.") in kq.report_md
     assert pr.CHUA_VIET_DUOC in kq.notes
+
+
+# --- Toàn văn (đợt 2) và Chuyên sâu ------------------------------------------ #
+def test_chon_doan_bo_tai_lieu_tham_khao_va_giu_thu_tu():
+    from app.agents.research_agent import paper_fulltext as ft
+
+    than = " ".join(f"Sentence {i} about weather and cats." for i in range(60))
+    lien_quan = "Lung function fell with PM2.5 exposure in children. "
+    text = lien_quan + than + " Pul- monary lung damage was seen. " + than + " References " + lien_quan * 30
+    doan = ft.chon_doan(text, ["PM2.5 children lung function", "pulmonary damage"], 2)
+    assert len(doan) == 2 and doan[0].startswith("Lung function fell") and "Pulmonary lung damage" in doan[1]
+    assert all(len(d) <= 2 * ft.DO_DAI_DOAN for d in doan) and ft.chon_doan("", ["x"], 3) == []
+
+
+def test_doc_toan_van_qua_gio_thi_bo_qua(monkeypatch):
+    import time
+
+    from app.agents.research_agent import paper_fulltext as ft
+
+    monkeypatch.setattr(ft, "link_mo", lambda r: [r.title])
+    monkeypatch.setattr(ft, "_tai", lambda r: time.sleep(2) or "" if r.title == "slow" else "Lung data here.")
+    ket = ft.doc_toan_van({1: bai(1, title="fast"), 2: bai(2, title="slow")}, ["lung"], 3, 0.5)
+    assert ket == {1: ["Lung data here."]}
+    assert ft.doc_toan_van({1: bai(1)}, ["lung"], 0, 5) == {}
+
+
+def test_bang_chung_lay_tu_toan_van_va_che_do_sau(nguon, monkeypatch):  # noqa: F811
+    from app.agents.research_agent import paper_fulltext as ft
+
+    nguon(arxiv=[bai(i) for i in range(1, 5)])
+    doan = "In the full cohort, FEV1 fell by 131 mL per 10.7 ug/m3 increase in exposure."
+    monkeypatch.setattr(ft, "doc_toan_van", lambda recs, kw, n, giay: {1: [doan]} if n == 6 else {})
+    ai = AIGia(sub_questions=["a", "b", "c", "d"])
+    goc = ai.bang_chung
+    ai.bang_chung = lambda td, ab: goc(td, ab) + ([{"quote": doan, "point": "FEV1 giảm 131 mL.", "q": 2}]
+                                                if "FULL TEXT" in ab else [])
+    ai._summary = lambda p, s=ai._summary: s(p.replace("\nFULL TEXT EXCERPTS:\n", " FULL TEXT "))
+    kq = chay(ai, mode="deep")
+    assert "4-6 short Vietnamese" in ai.prompts["plan"][0] and "IN-DEPTH" in ai.prompts["summary"][0]
+    assert "300-450 words" in ai.prompts["answer"][0] and "FULL TEXT EXCERPTS" in ai.prompts["summary"][0]
+    assert [p.full_text for p in kq.papers] == [True, False, False, False]
+    assert "- **Đã đọc:** abstract và đoạn liên quan trong toàn văn bản mở" in kq.report_md
+    assert "## So sánh các nghiên cứu\n| # | Năm |" in kq.report_md and "| [1] | 2023 | Cách làm. |" in kq.report_md
+    assert "Đọc thêm đoạn liên quan trong toàn văn bản mở của 1/4 bài" in kq.markdown
+    assert len(ai.prompts["summary"][0].split("PAPERS:\n")[1].split("\n\n[")) == 3  # có toàn văn: 3 bài một lượt
+    kq2 = chay(AIGia())
+    assert "So sánh các nghiên cứu" not in kq2.report_md and "Tóm tắt dựa trên abstract" in kq2.markdown

@@ -45,6 +45,8 @@ from app.agents.research_agent.paper_answer import (
 from app.agents.research_agent.paper_input import PaperInput, bo_ma, doc_dau_vao, resolve_origin, search_intent
 from app.agents.research_agent.paper_prompts import (
     ANSWER_PROMPT,
+    DEEP_PLAN_NOTE,
+    DEEP_SUMMARY_NOTE,
     FIGURE_PROMPT,
     GRADE_PROMPT,
     GROUP_PROMPT,
@@ -80,18 +82,23 @@ class ReviewProfile:
     candidates: int       # số bài đem chấm
     papers: int           # số bài giữ lại tối đa
     refine_rounds: int
+    doan: int = 0         # số đoạn toàn văn đọc mỗi bài; 0 = chỉ abstract
+    deep: bool = False    # Chuyên sâu: nhiều ý hơn, đoạn trả lời dài hơn, bảng so sánh
 
 
 REVIEW_PROFILES = {
     "eco": ReviewProfile("eco", 2, 5, 24, 8, 0),
-    "standard": ReviewProfile("standard", 3, 6, 36, 12, 1),
-    "full": ReviewProfile("full", 4, 8, 48, 20, 1),
+    "standard": ReviewProfile("standard", 3, 6, 36, 12, 1, doan=3),
+    "full": ReviewProfile("full", 4, 8, 48, 20, 1, doan=4),
+    # Nút "Chuyên sâu" trên web: báo cáo .md khoảng 5-10 trang.
+    "deep": ReviewProfile("deep", 5, 8, 60, 20, 1, doan=6, deep=True),
 }
 
 DIEM_GIU = 2
 DU_BAI = 3                    # dưới ngần này thì tìm lại
 BAI_MOI_LUOT_CHAM = 24
 BAI_MOI_LUOT_DOC = 6
+BAI_MOI_LUOT_DOC_TOAN_VAN = 3  # mỗi bài kèm vài đoạn toàn văn thì prompt dài gấp mấy lần
 KY_TU_YEU_CAU = 4_000         # đề cương dài: đủ để hiểu chủ đề, không nuốt hết prompt
 KY_TU_TONG_HOP = 18_000
 BAI_RUT_GON_TONG_HOP = 12     # từ ngần này bài chỉ gửi method + result
@@ -614,7 +621,8 @@ def render_report(review: PaperReview, topic: str, tra_loi: str,
             dong += [f"- **{ten}:** {nd}" for ten, nd in
                      (("Mục tiêu", p.goal), ("Phương pháp", p.method), ("Kết quả", p.result)) if nd]
         lien_quan = f"{p.relation} " if p.relation else ""
-        dong += [f"- **Liên quan:** {lien_quan}({p.relevance}/3: {p.relevance_reason})", ""]
+        dong += [f"- **Liên quan:** {lien_quan}({p.relevance}/3: {p.relevance_reason})",
+                 f"- **Đã đọc:** {'abstract và đoạn liên quan trong toàn văn bản mở' if p.full_text else 'chỉ abstract'}", ""]
         dong.extend(_render_assessment(p.credibility))
         dong.append("")
     dong.append("## Tài liệu tham khảo")
@@ -626,10 +634,29 @@ def render_report(review: PaperReview, topic: str, tra_loi: str,
     return "\n".join(dong).rstrip() + "\n"
 
 
+def _ghi_chu_nguon_doc(papers: Sequence[ReviewPaper]) -> str:
+    n = sum(p.full_text for p in papers)
+    if not n:
+        return "Tóm tắt dựa trên abstract, không phải toàn văn."
+    return (f"Đọc thêm đoạn liên quan trong toàn văn bản mở của {n}/{len(papers)} bài; "
+            "các bài còn lại chỉ đọc abstract.")
+
+
+def bang_so_sanh(papers: Sequence[ReviewPaper]) -> str:
+    """Bảng phương pháp và kết quả của từng bài, ghép từ phần tóm tắt (không gọi thêm AI)."""
+    dong = ["## So sánh các nghiên cứu", "| # | Năm | Phương pháp | Kết quả chính | Đã đọc |", "|---|---|---|---|---|"]
+    for p in papers:
+        if p.goal in (KHONG_ABSTRACT, CHUA_TOM_TAT):
+            continue
+        dong.append(f"| [{p.number}] | {p.year or 'không rõ'} | {_chu_an_toan(cat_gon(p.method, 220))} | "
+                    f"{_chu_an_toan(cat_gon(p.result, 260))} | {'toàn văn' if p.full_text else 'abstract'} |")
+    return "\n".join(dong)
+
+
 def render_file(review: PaperReview, request: str, ngay: datetime) -> str:
     """Nội dung file .md = phần đầu + report_md + phần ghi chú kiểm tra."""
     ghi_chu = (["Đối chiếu nguồn của tài liệu đã gửi."] if review.origin and not review.papers
-               else ["Tóm tắt dựa trên abstract, không phải toàn văn."])
+               else [_ghi_chu_nguon_doc(review.papers)])
     if review.visual_only:
         ghi_chu = ["Phân tích trực tiếp từ hình đính kèm."]
     chua_key = [TEN_NGUON[s] for s, ma in review.sources_failed.items() if ma.endswith("_NOT_CONFIGURED")]
@@ -709,6 +736,7 @@ def build_paper_review(model=None, profile: ReviewProfile = REVIEW_PROFILES["sta
     def hoi_tu_khoa(state: ReviewState, duoi: str = "") -> Optional[dict]:
         prompt = PLAN_PROMPT.format(
             today=f"{datetime.now():%Y-%m-%d}", n=profile.queries,
+            n_sub="4-6" if profile.deep else "2-4", deep_note=DEEP_PLAN_NOTE if profile.deep else "",
             request=cat_gon(state["question"], KY_TU_YEU_CAU),
             figure_block=_khoi_hinh(state["figures"]), paper_block=_khoi_bai_goc(state["nguon_vao"]),
         )
@@ -860,33 +888,52 @@ def build_paper_review(model=None, profile: ReviewProfile = REVIEW_PROFILES["sta
                 relevance=diem, relevance_reason=ly_do, has_abstract=bool(r.abstract),
                 goal=CHUA_TOM_TAT if r.abstract else KHONG_ABSTRACT, credibility=assess(r),
             ))
+        from app.agents.research_agent.paper_fulltext import doc_toan_van
+
+        so_bang_chung = 6 if profile.deep else 4
+
+        toan_van = doc_toan_van({n: r for n, (r, _, _) in enumerate(bai_dat(state)[: profile.papers], 1)},
+                                state["keywords"], profile.doan, 45 if profile.deep else 20)
+        doc_duoc = {}
+        for p in papers:
+            doc_duoc[p.number] = " ".join([abstracts[p.number], *toan_van.get(p.number, [])])
+            p.full_text = p.number in toan_van
+            if p.full_text and not p.has_abstract:
+                p.goal = CHUA_TOM_TAT
+
+        def van_ban(n: int) -> str:
+            dau = _gon_abstract(abstracts[n]) or "No abstract"
+            return dau + ("\nFULL TEXT EXCERPTS:\n" + "\n".join(toan_van[n]) if n in toan_van else "")
+
         bang_chung: Dict[int, List[BangChung]] = {}
 
         def doc(ds: List[ReviewPaper]) -> None:
-            for dau in range(0, len(ds), BAI_MOI_LUOT_DOC):
-                nhom = {p.number: p for p in ds[dau: dau + BAI_MOI_LUOT_DOC]}
+            lo = BAI_MOI_LUOT_DOC_TOAN_VAN if toan_van else BAI_MOI_LUOT_DOC
+            for dau in range(0, len(ds), lo):
+                nhom = {p.number: p for p in ds[dau: dau + lo]}
                 ket = _goi_json(client("utility"), SUMMARY_PROMPT.format(
+                    detail=DEEP_SUMMARY_NOTE if profile.deep else "", n_evidence=so_bang_chung,
                     request=_yeu_cau(state) + "\n" + _khoi_hinh(state["figures"]),
                     questions=_danh_so(state["cau_hoi_con"]),
-                    papers="\n\n".join(f"[{n}] {p.title}\n{_gon_abstract(abstracts[n])}" for n, p in nhom.items()),
+                    papers="\n\n".join(f"[{n}] {p.title}\n{van_ban(n)}" for n, p in nhom.items()),
                 ), list)
                 for d in ket or []:
                     p = _bai_cua_tom_tat(d, nhom)
                     if not p:
                         continue
-                    if moi := lay_bang_chung(d.get("evidence"), p.number, abstracts[p.number],
-                                             len(state["cau_hoi_con"])):
+                    if moi := lay_bang_chung(d.get("evidence"), p.number, doc_duoc[p.number],
+                                             len(state["cau_hoi_con"]), so_bang_chung):
                         bang_chung[p.number] = moi
                     o = {k: " ".join(str(d.get(k) or "").split()) for k in ("goal", "method", "result", "relation")}
                     if p.goal != CHUA_TOM_TAT or not any(o.values()):
                         continue
-                    add_method_evidence(p.credibility, d, abstracts[p.number])
-                    goc = f"{p.title} {abstracts[p.number]}"
+                    add_method_evidence(p.credibility, d, doc_duoc[p.number])
+                    goc = f"{p.title} {doc_duoc[p.number]}"
                     p.goal, p.relation = o["goal"], o["relation"]
                     p.method, p.result = danh_dau_so_la(o["method"], goc), danh_dau_so_la(o["result"], goc)
 
         def thieu() -> List[ReviewPaper]:
-            return [p for p in papers if p.has_abstract and p.number not in bang_chung]
+            return [p for p in papers if doc_duoc[p.number].strip() and p.number not in bang_chung]
 
         doc(thieu())
         doc(thieu())
@@ -912,7 +959,8 @@ def build_paper_review(model=None, profile: ReviewProfile = REVIEW_PROFILES["sta
 
     def viet(state: ReviewState, chung: List[NhomY]) -> Tuple[str, List[str], int]:
         """Đoạn trả lời đã soi. Còn dưới 3 câu thì viết lại một lần, rồi trả ""."""
-        khung = {"request": _yeu_cau(state), "questions": _danh_so(state["cau_hoi_con"])}
+        khung = {"request": _yeu_cau(state), "questions": _danh_so(state["cau_hoi_con"]),
+                 "words": "300-450" if profile.deep else "150-220"}
         tran = KY_TU_TONG_HOP - len(ANSWER_PROMPT.format(ideas="", **khung)) - len(REWRITE_BLOCK)
         prompt = ANSWER_PROMPT.format(ideas=khoi_y_chung(chung, state["cau_hoi_con"], tran), **khung)
         xoa = 0
@@ -951,6 +999,8 @@ def build_paper_review(model=None, profile: ReviewProfile = REVIEW_PROFILES["sta
             phan += ["", "## Ý chỉ có ở một vài bài", liet_ke_y_rieng(rieng)]
         if chua_ro:
             phan += ["", "## Chưa rõ nguồn (AI bổ sung, cần kiểm tra)", *(f"- {_chu_an_toan(c)}" for c in chua_ro)]
+        if profile.deep:
+            phan += ["", bang_so_sanh(state["papers"])]
         return {"tra_loi": "\n".join(phan), "removed_sentences": xoa, "notes": notes}
 
     def doi_chieu_hinh(state: ReviewState) -> str:

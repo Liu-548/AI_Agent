@@ -895,7 +895,7 @@ body.gon .route,body.gon .agent-note{display:none;}
   .send{width:44px;height:44px;min-width:44px;}
   .md .copy-code{padding:6px 10px;}
 }
-.scope-papers :is(.agent-picker,#btn-sau,#btn-review,.tv-chon,.tv-ss,.all-only),
+.scope-papers :is(.agent-picker,#btn-review,.tv-chon,.tv-ss,.all-only),
 body:not(.scope-papers) .papers-only{display:none!important;}
 .scope-papers .welcome .suggests{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));max-width:490px;margin:auto;}
 .scope-papers .suggest{text-align:left;justify-content:flex-start;}
@@ -2627,7 +2627,8 @@ async function gui(cauHoi, dsFile, video, pdf, review) {
   /* Doc tai lieu (muc 8.1): dinh kem PDF, hoac cau hoi chu co link -> /api/read. */
   const docTL = !papersMode && !review && (!!pdf || (!file && /https?:\/\/\S/i.test(cauHoi)));
   /* review (muc 8.4): { topic } -> /api/review gom nguon cua hoi thoai dang mo. */
-  const sau = !papersMode && !review && !file && !docTL && $("btn-sau").getAttribute("aria-pressed") === "true";
+  /* Che do papers: Chuyen sau = bao cao bai bao dai (5-10 trang), chi cho cau hoi chu. */
+  const sau = !review && !file && !pdf && !docTL && $("btn-sau").getAttribute("aria-pressed") === "true";
   const thread = $("thread");
   const turn = document.createElement("div");
   turn.className = "turn";

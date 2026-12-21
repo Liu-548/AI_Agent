@@ -61,6 +61,7 @@ class PaperRecord:
     evidence: list[dict] = field(default_factory=list)
     matched_caption: str = ""
     publisher_status: str = ""
+    open_pdf_url: str = ""
 
     def source_evidence(self) -> list[dict]:
         """Lưu dấu vết trước khi gộp để không gán mã/trích dẫn của nguồn A cho B."""
@@ -195,7 +196,7 @@ def _gop(nhom: List[PaperRecord]) -> PaperRecord:
             if s not in kq.found_in:
                 kq.found_in.append(s)
     for r in theo_uu_tien[1:]:
-        for truong in ("title", "year", "published", "venue", "url"):
+        for truong in ("title", "year", "published", "venue", "url", "open_pdf_url"):
             if not getattr(kq, truong):
                 setattr(kq, truong, getattr(r, truong))
         if not kq.authors:

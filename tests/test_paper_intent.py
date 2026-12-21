@@ -10,6 +10,13 @@ from tests.test_paper_review import AIGia, bai
 
 @pytest.mark.parametrize("q,expected", [
     ("bạn tìm nguồn bài báo này", "origin"),
+    ("bạn tìm nguồn bài báo mà hình tôi gửi", "origin"),
+    ("Tìm nguồn của ảnh mình vừa gửi", "origin"),
+    ("Tìm nguồn bài báo từ sơ đồ đính kèm", "origin"),
+    ("Xin link bài báo trong ảnh tôi gửi", "origin"),
+    ("Tìm nguồn bài báo mà hình tôi gửi và các nghiên cứu liên quan", "both"),
+    ("Tìm các bài báo liên quan tới hình tôi gửi", "related"),
+    ("Xin nguồn bài báo về chủ đề trong hình tôi gửi", "related"),
     ("Tìm nguồn bài báo trong PDF này.", "origin"),
     ("tim nguon bai nay", "origin"),
     ("Tìm nguồn gốc của hình này", "origin"),
@@ -26,6 +33,48 @@ from tests.test_paper_review import AIGia, bai
 ])
 def test_search_intent(q, expected):
     assert pi.search_intent(q) == expected
+
+
+def test_openalex_uses_publication_name_before_profile():
+    from app.agents.research_agent.sources.openalex_source import parse_work
+
+    record = parse_work({"authorships": [
+        {"raw_author_name": "Sebastian Bach", "author": {"display_name": "Sebastian Lapuschkin"}},
+        {"raw_author_name": None, "author": {"display_name": "Alexander Binder"}},
+    ]})
+    assert record.authors == ["Sebastian Bach", "Alexander Binder"]
+
+
+@pytest.mark.parametrize("short_match", [True, False])
+def test_find_sent_figure_when_caption_service_fails(monkeypatch, short_match):
+    from app.agents.research_agent import paper_identity as identity
+
+    f = FigureFindings("paper_figure", image_path="test.png",
+                       caption="Fig 2. Left: A neural network-shaped classifier during prediction time. w_ij = ?",
+                       keywords_en=("neural network", "relevance propagation"))
+    record = PaperRecord("Example paper", ids={"doi": "10.1371/journal.pone.1234567"})
+    queries = []
+
+    def search(jobs):
+        query = next(q for name, _, q in jobs if name == "openalex")
+        queries.append(query)
+        if len(queries) == 1:
+            return ([record] if short_match else []), ["europepmc", "semantic_scholar"]
+        return [record], []
+
+    monkeypatch.setattr(identity, "search_identity_sources", search)
+    monkeypatch.setattr(identity, "verify_image", lambda *args: {"status":"matched", "page":5, "figure":"2"})
+    ai = AIGia()
+    q = "bạn tìm nguồn bài báo mà hình tôi gửi"
+    review = pr.run_paper_review(q, "standard", figures=[f], model=ai)
+    assert queries[0] == '"left a neural network shaped classifier during prediction"'
+    assert queries[1:] == ([] if short_match else ["neural network relevance propagation"])
+    assert not review.papers and not any(ai.prompts.values())
+    assert review.origin["visual_requested"] and review.origin["status"] == "visual"
+    assert "Trang 5 · Hình 2" in review.report_md
+    monkeypatch.setattr(identity, "verify_image", lambda *args: {"status":"not_found", "checked":3})
+    miss = pr.run_paper_review(q, "standard", figures=[f], model=ai)
+    assert miss.origin["status"] == "unconfirmed" and not miss.papers and not miss.origin["candidates"]
 
 
 def test_related_and_combined_modes(monkeypatch):

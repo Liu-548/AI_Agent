@@ -904,6 +904,39 @@ body:not(.scope-papers) .papers-only{display:none!important;}
 .scope-papers .filechip #filechip-name{flex:1;min-width:0;}
 .scope-papers :is(.turn,.answer,.md,.thread,.composer-inner){min-width:0;overflow-wrap:anywhere;}
 .scope-papers .md .tbl{max-width:100%;}
+.vision-sections{display:flex;align-items:center;flex-wrap:wrap;gap:7px;margin:10px 0 16px;}
+.vision-sections button,.vision-level{font:inherit;font-size:13px;font-weight:600;border-radius:8px;padding:7px 11px;}
+.vision-sections button{color:var(--text);background:var(--surface-2);border:1px solid var(--border);cursor:pointer;}
+.vision-sections button:is(:hover,:focus-visible){border-color:var(--accent);color:var(--accent);}
+.vision-level{background:var(--accent-soft);color:var(--accent);overflow-wrap:anywhere;}
+.vision-level.checked{color:#0c7455;background:#daf4e8;}
+.vision-level.pending{color:#814a07;background:#ffedc8;}
+.proof-card{border:1px solid var(--border);border-radius:12px;padding:14px;margin:12px 0 18px;background:var(--bg-soft);font-size:14px;line-height:1.5;}
+.proof-card h3{font-size:16px;margin:0 0 4px;}
+.proof-card p{margin:5px 0 0;color:var(--text-2);}
+.proof-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;margin:14px 0;}
+.proof-grid button{display:flex;flex-direction:column;gap:7px;background:none;padding:0;border:0;text-align:left;cursor:zoom-in;}
+.proof-grid img{width:100%;height:clamp(145px,19vw,245px);object-fit:contain;background:white;border-radius:7px;}
+.proof-card button,.proof-card a,.proof-view button{color:var(--text);font:inherit;font-weight:600;font-size:13px;}
+.proof-actions{display:flex;flex-wrap:wrap;align-items:center;gap:10px;}
+.proof-actions :is(button,a),.proof-view button{border-radius:8px;border:1px solid var(--border);padding:8px 12px;background:var(--surface);cursor:pointer;text-decoration:none;}
+.proof-actions button{color:var(--accent);background:var(--accent-soft);}
+.proof-card :is(button,a):hover,.proof-view button:hover{color:var(--accent);border-color:var(--accent);}
+.proof-card .proof-note{font-size:12px;margin-top:10px;}
+.proof-view{border:1px solid var(--border);background:var(--surface);color:var(--text);padding:12px;border-radius:12px;max-width:96vw;max-height:94vh;}
+.proof-view::backdrop{background:rgba(0,0,0,.74);}
+.proof-view header{display:flex;gap:12px;align-items:center;justify-content:space-between;margin-bottom:10px;font-size:14px;}
+.proof-view header button{flex:none;}
+.proof-view .proof-scroll{max-height:74vh;overflow:auto;overscroll-behavior:contain;}
+.proof-view img{display:block;width:auto;max-width:100%;max-height:77vh;object-fit:contain;margin:auto;}
+.proof-view .proof-scroll.zoomed img{max-width:none;max-height:none;}
+@media(max-width:580px){
+  .proof-grid{grid-template-columns:minmax(0,1fr);}
+  .proof-grid img{height:auto;max-height:250px;}
+  .proof-card{padding:10px;}
+}
+.answer .md :is(h3,h4){scroll-margin-top:72px;}
+.answer .md .number-check{border-left:3px solid var(--accent);background:var(--accent-soft);padding:10px 12px;border-radius:5px;overflow-wrap:anywhere;}
 .scope-papers .md .measurements :is(td,th){min-width:0;white-space:nowrap;}
 .scope-papers .md .measurements :is(td,th):first-child{position:sticky;left:0;min-width:115px;max-width:145px;white-space:normal;overflow-wrap:break-word;}
 .scope-papers .md .measurements td:first-child{background:var(--surface);}
@@ -1592,7 +1625,8 @@ function renderMd(raw, linkMap) {
     if (heading) {
       xaPara(); xaList();
       const h = heading[1].length <= 2 ? "h3" : "h4";
-      out.push("<" + h + ">" + heading[2] + "</" + h + ">");
+      const attr = heading[2] === "Kiểm tra số liệu" ? ' class="number-check"' : "";
+      out.push("<" + h + attr + ">" + heading[2] + "</" + h + ">");
       continue;
     }
     const ul = t.match(/^[-*+]\s+(.*)$/);
@@ -2159,6 +2193,107 @@ function kichHoatKhung(goc) {
   });
 }
 
+function imageProof(origin) {
+  if (!origin) return "";
+  const results = [];
+  for (const c of origin.candidates || []) {
+    if (c.visual?.status) results.push([c.visual, c.title]);
+  }
+  (origin.uploaded_checks || []).forEach((v,i) => results.push([v, "Ảnh "+(i+1)+" · PDF đính kèm"]));
+  const matches = results.filter(([v]) => v.status === "matched");
+  if (!matches.length) {
+    if (!origin.visual_requested && !results.length) return "";
+    return '<section class="proof-card"><h3>Chưa xác minh được hình trong PDF</h3>' +
+      '<p>Chỉ khớp mã bài, tiêu đề hoặc chú thích thì chưa đủ để xác nhận hình. ' +
+      'Bạn có thể gửi ảnh rõ hơn kèm chú thích hoặc gửi cả ảnh và PDF để đối chiếu.</p></section>';
+  }
+  const cards = [];
+  for (const [v,title] of matches) {
+    const p = v.proof;
+    if (!Number.isInteger(v.page) || v.page < 1 || !p ||
+        ![p.input,p.crop,p.page].every(b => typeof b === "string" && b.length <= 120000 && /^\/9j\/[A-Za-z0-9+/]+=*$/.test(b))) continue;
+    const location = 'Trang '+v.page+(/^\d+$/.test(v.figure) ? ' · Hình '+v.figure : '');
+    let link = "";
+    if (typeof v.url === "string" && /^https:\/\/[^"'<>`\s#]+$/.test(v.url)) {
+      link = '<a href="'+escapeHtml(v.url)+'#page='+v.page+'" target="_blank" rel="noopener noreferrer">Mở PDF tại trang '+v.page+' ↗</a>';
+    }
+    const preview = (data,label) => '<button type="button" data-proof aria-label="Phóng to '+label+'">'+
+      label+'<img alt="'+label+'" src="data:image/jpeg;base64,'+data+'"></button>';
+    cards.push('<section class="proof-card"><h3>Đã tìm thấy hình trong PDF · '+location+'</h3><p>'+escapeHtml(title)+'</p>'+
+      '<div class="proof-grid">'+preview(p.input,'Ảnh bạn gửi')+preview(p.crop,'Vùng cắt từ PDF')+'</div>'+
+      '<div class="proof-actions"><button type="button" data-proof>Xem trang '+v.page+' đã khoanh vùng'+
+      '<img hidden alt="Khung đỏ đánh dấu vùng khớp trên trang '+v.page+'" src="data:image/jpeg;base64,'+p.page+'"></button>'+link+'</div>'+
+      '<p class="proof-note">Chọn ảnh để phóng to. Hình có thể xuất hiện trong nhiều bài báo.</p></section>');
+  }
+  return cards.join("");
+}
+document.addEventListener("click", ev => {
+  const button = ev.target.closest("button[data-proof]");
+  if (!button) return;
+  const picture = button.querySelector("img").cloneNode();
+  picture.hidden = false;
+  const view = document.createElement("dialog");
+  view.className = "proof-view";
+  view.setAttribute("aria-label",picture.alt);
+  const head = document.createElement("header");
+  const close = document.createElement("button");
+  close.type = "button";
+  close.textContent = "Đóng";
+  close.onclick = () => view.close();
+  const scroll = document.createElement("div");
+  scroll.className = "proof-scroll";
+  scroll.tabIndex = 0;
+  scroll.append(picture);
+  const zoom = document.createElement("button");
+  zoom.type = "button";
+  zoom.textContent = "Phóng to";
+  zoom.onclick = () => {
+    const enlarged = scroll.classList.toggle("zoomed");
+    picture.style.width = enlarged ? Math.max(scroll.clientWidth * 2, picture.naturalWidth)+"px" : "";
+    zoom.textContent = enlarged ? "Thu nhỏ" : "Phóng to";
+  };
+  head.append(picture.alt,zoom,close);
+  view.append(head,scroll);
+  view.onclose = () => view.remove();
+  document.body.append(view);
+  view.showModal();
+});
+
+function visionSections(answer, e) {
+  if (!e.visual_only && !e.origin && !(e.agents_used || []).includes("vision_agent")) return "";
+  const parts = [];
+  if (e.origin?.confidence) {
+    const state = e.origin.status;
+    const verified = !e.origin.visual_requested || e.origin.candidates?.some(c => c.visual?.status === "matched");
+    const cls = verified && ["visual","identifier","proceedings","file_match"].includes(state) ? "checked" : "pending";
+    parts.push('<span class="vision-level '+cls+'">'+escapeHtml(e.origin.confidence)+'</span>');
+  }
+  const names = new Map([
+    ["Dữ liệu Vision đọc từ ảnh","Từ ảnh"], ["Thông tin từ nguồn tra cứu","Nguồn tra cứu"],
+    ["Trục và thang đo","Trục"], ["Nhận xét từ các mốc đã đọc","Nhận xét"],
+    ["Kiểm tra số liệu","Kiểm tra số liệu"], ["Số liệu đọc từ hình","Bảng số liệu"],
+    ["Đối chiếu giữa các hình","So sánh"], ["Khái niệm học thuật","Thuật ngữ"],
+    ["Danh sách bài báo","Bài liên quan"], ["Tài liệu tham khảo","Tài liệu"]
+  ]);
+  const sections = new Set(answer.split("\n").filter(s => /^#{2,3}\s/.test(s)).map(s => s.replace(/^#+\s+/, "").trim()));
+  for (const [name, caption] of names) {
+    if (sections.has(name)) {
+      parts.push('<button type="button" data-vsection="'+name+'">'+caption+'</button>');
+    }
+  }
+  return parts.length ? '<nav class="vision-sections" aria-label="Các phần của kết quả">'+parts.join("")+'</nav>' : "";
+}
+document.addEventListener("click", ev => {
+  const b = ev.target.closest("[data-vsection]");
+  if (!b) return;
+  const headings = Array.from(b.closest(".answer").querySelectorAll(".md h3,.md h4"));
+  const h = headings.find(el => el.textContent.trim() === b.dataset.vsection);
+  if (!h) return;
+  h.tabIndex = -1;
+  h.focus({preventScroll:true});
+  h.scrollIntoView({block:"start", behavior:"instant"});
+});
+
 function htmlTraLoi(answer, extras, anhNguon) {
   const e = extras || {};
   let html = "";
@@ -2178,6 +2313,8 @@ function htmlTraLoi(answer, extras, anhNguon) {
 
   html += '<div class="answer"><div class="who">' + (e.visual_only ? "Phân tích hình" : e.papers?.length ? "Báo cáo" : e.origin ? "Đối chiếu nguồn" : "Supervisor") +
     '<button class="copy" type="button" data-copy="1">Sao chép</button></div>' +
+    visionSections(answer || "", e) +
+    imageProof(e.origin) +
     '<div class="md">' + (renderMd(answer, e.link_map) || "<p>(không có nội dung trả về)</p>") + "</div>" +
     '<div class="ans-tools">' +
       '<button type="button" data-sum="tldr">Tóm tắt</button>' +
@@ -2685,6 +2822,9 @@ const CHIP_PDF = [
   {nhan:"Tìm bài liên quan", q:"Tìm các bài báo liên quan đến PDF này.", icon:CHIP_ANH[3].icon},
 ];
 function chipDangDung() {
+  if (papersMode && pdfDinhKem && dsFileDinhKem.length) {
+    return [{nhan:"Đối chiếu ảnh với PDF", q:"Đối chiếu ảnh với PDF đính kèm, chỉ rõ trang chứa hình nếu tìm thấy.", icon:CHIP_ANH[4].icon}, ...CHIP_PDF];
+  }
   if (papersMode && pdfDinhKem) return CHIP_PDF;
   if (papersMode) return CHIP_PAPERS;
   return videoDinhKem ? CHIP_VIDEO : dsFileDinhKem.length > 1 ? CHIP_NHIEU_ANH : CHIP_ANH; }

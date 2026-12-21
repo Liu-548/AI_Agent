@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from dataclasses import replace
 import logging
 import re
 
@@ -13,9 +14,10 @@ from app.core.model_pool import phan_loai_loi
 from app.core.paper_contracts import FIGURE_KINDS, FigureFindings
 from app.core.pretty import message_text
 
-from .chart import UNCHECKED_TICKS, cell, chart_table, check_hourly_curves, describe_axes, detail_views
+from .chart import UNCHECKED_TICKS, cell, chart_table, check_hourly_curves, detail_views
 from .image_utils import encode_image
 from .prompts import FIGURE_PROMPT
+from .validation import axes_summary, table_checks, column_checks
 
 log = logging.getLogger(__name__)
 
@@ -136,6 +138,7 @@ def _clean(obj: dict, question: str = "", image_data: str = "") -> FigureFinding
     if isinstance(series, dict):
         series = [series]
     series = series if isinstance(series, list) else []
+    is_pie = field("plot_type") == "pie" or bool(re.search(r"pie chart|hình tròn|biểu đồ tròn", question, re.I))
     table, points = _printed_bars(obj.get("bar_labels"))
     notes, comparisons = (), ()
     if table:
@@ -147,10 +150,17 @@ def _clean(obj: dict, question: str = "", image_data: str = "") -> FigureFinding
             if len(checked) == len(series):
                 notes = tuple(n for n in notes if n != UNCHECKED_TICKS)
             notes += ("Đã đo lại theo vị trí đường màu từng giờ trên ảnh (" + ", ".join(checked) + ").",)
+    if is_pie and table and _table(obj.get("data_table")):
+        # Không làm mất bảng tỷ lệ khi ô bên cạnh cũng có chuỗi đo được.
+        pie_table = _table(obj["data_table"])
+        if "%" in pie_table:
+            table = pie_table
+            points = items("highlights", 4, 150)
+            comparisons = ()
     if not table:
         points = items("highlights", 4, 150)
         table = _table(obj.get("data_table"))
-        if not table and kind in ("chart", "paper_figure"):
+        if not table and (kind == "chart" or (kind == "paper_figure" and (obj.get("axes") or series))):
             table = _observation_table(points)
             if table:
                 notes += ("Chỉ đọc được các nhận xét định lượng, chưa tách được mỗi giá trị theo trục.",)
@@ -163,11 +173,17 @@ def _clean(obj: dict, question: str = "", image_data: str = "") -> FigureFinding
     year = str(obj.get("year", ""))
     arxiv = re.sub(r"^arxiv:\s*", "", field("arxiv_id"), flags=re.I)
     pmid = re.sub(r"^pmid:\s*", "", str(obj.get("pmid", "")).strip(), flags=re.I)
+    panels = obj.get("plot_axes")
+    panels = panels if isinstance(panels, list) and panels else series
+    checks = table_checks(table, is_pie) + column_checks(table, panels)
+    if is_pie and not panels and not axes and re.search(r"trục|axes|axis", question, re.I):
+        notes += ("Chưa đọc đủ trục của ô còn lại. Hãy gửi riêng ô đó để đối chiếu.",)
     table, extra = _pages(table)
     concepts = items("concepts", 3, 150)
     keywords = _keywords(question, items("keywords_en", 5, 60), concepts)
     result = FigureFindings(
-        kind=kind, title=field("title"), caption=field("caption"), axes=describe_axes(series, axes),
+        kind=kind, title=field("title"), caption=field("caption"), axes=axes,
+        axis_details=axes_summary(panels), checks=checks,
         data_table=table, highlights=points,
         chart_notes=notes, concepts=concepts, extra_tables=extra, comparisons=comparisons,
         legend=items("legend", 64, 100),
@@ -179,12 +195,26 @@ def _clean(obj: dict, question: str = "", image_data: str = "") -> FigureFinding
         keywords_en=keywords,
         doi=doi if re.fullmatch(r"10\.\d{4,9}/[^\s<>\"']+", doi) else "",
     )
-    if kind in ("chart", "diagram", "table") and not result.caption and not field("printed_reference"):
-        # Không coi thông tin nhận ra từ trí nhớ là mã in trên biểu đồ trần.
-        if result.paper_title or result.abstract_excerpt:
-            from dataclasses import replace
-            result = replace(result, doi="", paper_title="", authors=(), year=None, arxiv_id="", pmid="",
-                             abstract_excerpt="")
+    # Một chú thích không chứng minh danh tính bài. Chỉ nhận dòng thư mục
+    # trên trang bài báo. Mã suy đoán chỉ dùng lấy PDF để kiểm tra ảnh.
+    ref = " ".join(field("printed_reference").split())[:500]
+    if kind != "paper_page":
+        result = replace(result, paper_title="", authors=(), year=None, abstract_excerpt="",
+                         arxiv_id="", pmid="", id_hint=result.doi)
+        if "printed_reference" in obj or field("paper_title") or len(result.caption.split()) >= 8:
+            result = replace(result, doi="")
+    else:
+        def in_line(code):
+            return code and re.search(r"(?<!\w)" + re.escape(code) + r"(?!\w)", ref, re.I)
+        if re.search(r"\.[gt]\d{3}$", result.doi, re.I):
+            result = replace(result, doi="", id_hint=result.doi.rsplit(".", 1)[0])
+        result = replace(result, reference_line=ref,
+                         doi=result.doi if in_line(result.doi) or "printed_reference" not in obj else "",
+                         id_hint=result.id_hint or ("" if in_line(result.doi) else result.doi),
+                         pmid=result.pmid if in_line(result.pmid) else "",
+                         arxiv_id=result.arxiv_id if in_line(result.arxiv_id) else "")
+    if result.axis_details:
+        result = replace(result, axes=" / ".join(filter(None, [result.axes, *result.axis_details])))
     if not (result.title or result.caption or result.concepts or result.keywords_en
             or result.axes or result.legend or (table and points)
             or result.paper_title or result.doi or result.pmid or result.arxiv_id
@@ -212,7 +242,10 @@ def read_figure(image_ref: str, question: str, vision_llm=None) -> FigureFinding
             reply = vision_llm.invoke([SystemMessage(content=FIGURE_PROMPT + suffix), user])
             obj = _object(message_text(getattr(reply, "content", reply)))
             if obj is not None:
-                return _clean(obj, question, data)
+                f = _clean(obj, question, data)
+                if isinstance(f, FigureFindings) and f.kind != "not_scientific":
+                    return replace(f, image_path=str(image_ref) if not str(image_ref).startswith("http") else "")
+                return f
         return tool_error("FIGURE_INVALID_JSON", "Không đọc được kết quả phân tích hình. Hãy thử lại.")
     except Exception as exc:
         _, _, reason = phan_loai_loi(exc)
